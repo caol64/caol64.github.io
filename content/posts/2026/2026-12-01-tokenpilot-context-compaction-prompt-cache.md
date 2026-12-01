@@ -13,10 +13,6 @@ tags:
   - Agents
 categories:
   - AI入局
-cover:
-  image: "imgs/posts/2026-12-01-tokenpilot-context-compaction-prompt-cache/hero.webp"
-  alt: "长条玻璃管道中，前段数据流稳定发光，后段断裂变暗"
-  hidden: false
 ---
 
 ![](imgs/posts/2026-12-01-tokenpilot-context-compaction-prompt-cache/hero.webp)
