@@ -9,10 +9,8 @@ ShowToc: true
 TocOpen: true
 tags:
   - Vibe Coding
+  - Agents
   - Agentic Engineering
-  - AI Engineering
-  - Context Engineering
-  - Harness
 categories:
   - AI迷局
 ---

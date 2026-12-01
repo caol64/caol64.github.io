@@ -1,6 +1,6 @@
 ---
 author: "路边的阿不"
-title: LLM推理加速：推测解码
+title: Token 成本优化：推测解码到底快在哪里
 slug: speculative-decoding-llm-inference-acceleration
 description: ""
 date: 2026-11-25 16:43:39
