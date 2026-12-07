@@ -16,6 +16,7 @@ languages:
   en:
     languageName: English
     params:
+      description: "A personal technology blog by 路边的阿不, covering AI, software development, architecture, cloud services, cybersecurity, productivity, and other technical interests."
       homeInfoParams:
         Title: Hi there!
         Content: Plain living and high thinking, with code as a companion.
