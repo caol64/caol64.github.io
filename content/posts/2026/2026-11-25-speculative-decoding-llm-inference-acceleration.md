@@ -1,6 +1,6 @@
 ---
 author: "路边的阿不"
-title: Token 成本优化：推测解码到底快在哪里
+title: 推测解码：LLM 推理加速的基本原理
 slug: speculative-decoding-llm-inference-acceleration
 description: ""
 date: 2026-11-25 16:43:39
@@ -8,39 +8,55 @@ draft: false
 ShowToc: true
 TocOpen: true
 tags:
-  - vLLM
   - 推测解码
   - LLM推理
   - Agents
+  - LLM
 categories:
   - AI入局
 ---
 
-![](imgs/posts/2026-11-25-speculative-decoding-llm-inference-acceleration/hero.webp)
+![推测解码示意：小模型生成候选，目标模型并行验证，接受前两个并修正第三个](imgs/posts/2026-11-25-speculative-decoding-llm-inference-acceleration/hero.webp)
 
-本地跑模型的人都见过这个画面：`nvidia-smi` 里 GPU 利用率 100%，Token 却一个一个往外蹦。
+本地跑模型的人估计都遇到过这种场景：GPU 利用率 100%，Token 却一个一个往外蹦。
 
-大多数人会以为算力不够。实际上 GPU 根本没在算，它在**等**——等权重从显存搬过来。推测解码（Speculative Decoding）就是拿这段等待时间做文章：让小模型先猜几个词，大模型一次核完。
+大多数人会以为算力不够。实际上 GPU 根本没在算，它在**等**——等权重从显存搬过来。
 
-## 为什么 GPU 闲着还那么慢
+## 为什么 GPU 利用率很高，Token 却生成得很慢
 
-大模型生成文字是一个词一个词来的：
-
-```
-Token 1 → Token 2 → Token 3 → Token 4 → ...
-```
+大模型生成文字是一个词一个词来的，每个词都要跑一遍完整的前向：`Token 1 → 2 → 3 → …`，后一个必须等前一个算完。
 
 每生成一个词，都要把几十 GB 的权重从头读一遍。真正用于计算的时间只占很小一截，剩下全花在把权重从显存搬进计算单元上。所以吞吐量的天花板不是 GPU 每秒能算多少次，而是显存每秒能搬多少字节。
 
-`nvidia-smi` 的 “GPU-Util” 怎么还是 100%？因为它统计的是“这段时间里有没有 kernel 在跑”，不是“计算单元有多忙”。一个全程在等显存的 kernel，照样算 100%。
+工具上显示的利用率怎么还是 100%？因为它统计的是“这段时间里显卡有没有在干活”，不是“计算单元有多忙”。一直在等数据搬过来的显卡，照样算 100%。
 
-> 所以看利用率判断不了瓶颈，要看每秒能吐出几个 Token。
+> 看利用率判断不了瓶颈，要看每秒能吐出几个 Token。
 
-反过来，GPU 很擅长同时处理一批 Token：输入从 1 个变成 8 个，权重要读的量几乎不变，多出来的计算开销可以忽略不计。**推测解码就是把这批“几乎免费”的位置用起来。**
+反过来，GPU 很擅长同时处理一批 Token：输入从 1 个变成 8 个，权重要读的量几乎不变，多出来的计算开销可以忽略不计。
 
-## 小模型猜，大模型核
+## 推测解码：用预测换取并行计算
 
-设目标模型 30B、草稿模型 1B，每轮让它先猜 5 个，然后：
+### 自回归生成的瓶颈
+
+可普通解码享受不到这份便宜：第 n 个 Token 要依赖第 n-1 个的结果，模型只能老老实实一次算一个，GPU 算力空转，显存带宽吃满。
+
+要打破这个串行，就得让模型在还没生成后续 Token 时，就先把它们一并送进去算。问题是：没人知道后面该生成什么。
+
+推测解码的答案是**先猜**。猜出来的候选会被目标模型一次性验证，猜错了也不影响输出——这是下一节要讲的部分。
+
+### 核心思想：先猜，再验证
+
+把一个前面已经想清楚的词和一个从没出现的词，分别接在上下文后面送进大模型：它们的概率分布完全一样，大模型并不会因为“还不知道后面是什么”就算错。
+
+于是整条流程可以抽象成下面这几步，与草稿从哪来无关：
+
+![推测解码的通用流程：输入上下文 → 草稿生成器提出候选 → 目标模型一次批量验证 → 接受正确的、修正错误的 → 继续下一轮](imgs/posts/2026-11-25-speculative-decoding-llm-inference-acceleration/speculative-loop.svg)
+
+草稿生成器可以是另一个小模型，可以从上下文里找重复片段，可以是模型自带的预测头，也可以是利用目标模型隐藏状态的小网络。不同路线的区别全在第一步，后面验证的规则是完全共通的。
+
+### 一个完整的推测解码过程
+
+以最常见的草稿模型为例：目标模型约 300 亿参数，草稿模型只有十几亿，每轮让它先猜 5 个。
 
 1. 小模型自回归，快速猜出接下来 5 个 Token。
 2. 这 5 个候选连同上下文，一次性丢给大模型跑一次前向。
@@ -54,16 +70,20 @@ Token 1 → Token 2 → Token 3 → Token 4 → ...
 
 ![情况 B：全部接受——5 个候选全中，第 6 个位置再收一个奖励 Token The，本轮推进 6 个](imgs/posts/2026-11-25-speculative-decoding-llm-inference-acceleration/speculation-round-all-accepted.svg)
 
-同样是猜 5 个，结果从 1 个到 6 个不等，取决于草稿撞上大模型思路的次数。但不管一轮收几个，大模型只读了一遍权重，这就是省时间的地方。
+同样是猜 5 个，结果从 1 个到 6 个不等，取决于草稿猜中目标模型思路的次数。但不管一轮收几个，目标模型只读了一遍权重，这就是省时间的地方。
 
-### 验证到底怎么判断收不收
+## 目标模型如何验证候选 Token
 
-`temperature = 0` 时最简单：草稿和大模型的 top-1 一致就收，否则换成大模型的 top-1。
+### 贪心解码：逐个比较
 
-概率采样时不能只看“一不一样”，得用拒绝采样。设大模型给草稿 Token 的概率是 p，草稿模型给它的是 q：
+`temperature = 0` 时最简单：草稿和目标模型在这一位置给出的最高分 Token 一致就收下，不一致就换成目标模型自己的。
 
-- 以 `min(1, p/q)` 的概率接受；
-- 拒绝时不是重新从 p 里抽，而是从残差分布 `norm(max(0, p − q))` 里抽。
+### 概率采样：拒绝采样
+
+概率采样时不能只看“一不一样”，得比两边的概率。设目标模型给这个 Token 的概率是 p，草稿模型给它的是 q：
+
+- 接受概率跟两边的分数比：`min(1, p/q)`，目标模型越认同越容易收；
+- 拒绝时不是重新从 p 里抽，而是从“目标模型比草稿多出来的那部分概率”里抽，也就是残差分布 `norm(max(0, p − q))`。
 
 ```python
 import numpy as np
@@ -78,152 +98,85 @@ else:
     token = rng.choice(len(p), p=residual / residual.sum())
 ```
 
-关键在于那个残差分布：加上它之后，最终输出的分布和“老老实实用大模型采样”完全一致。草稿模型只在“大模型本来也会这么说”的地方帮忙省时间，不会改变大模型想说的话。
+### 为什么推测解码不会改变输出分布
 
-## 无损，但不是每次结果都一样
+残差分布在这里补上了最后一块。草稿说“接下来是 X”时，X 被接受的概率恰好等于目标模型给 X 的概率；被拒绝的那部分概率质量，再从残差分布里补齐。两步合起来，最终输出的分布和“老老实实让目标模型采样”完全一致。
 
-vLLM 官方称之“算法层面无损”，靠两套测试兜底：拒绝采样器的分布收敛性，以及贪心采样下开不开推测解码结果一致。逻辑上确实没有偷工减料。
+这个结论最早由 [Leviathan 等人](https://arxiv.org/abs/2211.17192)和 [Chen 等人](https://arxiv.org/abs/2302.01318)在 2023 年各自独立给出，前者在摘要里就直接写明：加速的过程“不需要改动输出”。
 
-但它不等于每次跑出来一模一样。浮点精度、批大小变化、logprobs 本身不稳定，都会让两次运行的结果有细微差别。原因是批量验证和逐个生成走的是不同的矩阵运算路径，舍入方式不同；两个候选分数接近时，一点误差就能让贪心结果分叉。
+草稿模型只在“目标模型本来也会这么说”的地方帮忙省时间，不会改变模型想说的话。
 
-> 质量不会掉，但别指望 bit 级复现。做评测要控制变量，基线跟着一起重跑。
+## 推测解码真的能快多少
 
-## 在 vLLM 里开启
+### 接受长度与接受率
 
-手头没有专门训练的草稿模型，从 Draft Model 或 N-gram 起步最快：
+一轮平均推进几个 Token，叫**接受长度**：含奖励 Token，等于 `1 + 接受数 / 轮数`，上限是“每轮猜几个 + 1”。**接受率**是这批候选里有多少被接受。
 
-```bash
-# 草稿模型配对：同架构、同分词器的小号模型
-vllm serve Qwen/Qwen3-32B \
-  --speculative-config '{
-    "method": "draft_model",
-    "model": "Qwen/Qwen3-0.6B",
-    "num_speculative_tokens": 5
-  }'
+两个数能互相核对：100 轮接受 220 个，接受长度 = 1 + 220/100 = 3.2；每轮提满 5 个共 500 个，接受率 = 220/500 = 0.44。在推理引擎里打开推测解码的指标，这两个数都能直接查到，具体怎么开留给后续的调优篇。
 
-# 零成本方案：从请求上下文里找重复片段，适合改代码、补文档
-vllm serve Qwen/Qwen3-32B \
-  --speculative-config '{
-    "method": "ngram",
-    "num_speculative_tokens": 4,
-    "prompt_lookup_min": 2,
-    "prompt_lookup_max": 5
-  }'
-```
+### 草稿成本与验证成本
 
-`num_speculative_tokens` 就是每轮最多猜几个。
-
-选草稿模型有两个绕不开的问题：
-
-**词表要对齐。** 最省事的配法是同架构、同 tokenizer 的小号模型。vLLM 新版本支持 `use_heterogeneous_vocab` 配对不同词表，它在启动时建立词级交集、把草稿的 logits 限制在共有 Token 上，但目前只能配 `draft_model` 方法，且只支持贪心草稿采样。
-
-**草稿模型不能太重。** 它每轮都要先跑 5 次，延迟直接叠加在总耗时上。LM Studio 给的经验上限是主模型的 1/5 到 1/4：7B 配 ≤1B、14B 配 ≤3B、32B 配 ≤7B。超了这个量级，你就是在替草稿模型打工。
-
-其他可用方法按代价从轻到重排：N-gram（白嫖）、Suffix Decoding（从历史请求的回答里找续写，对 Agent 循环很友好）、MTP（目标模型自带多 Token 预测，原生支持时首选）、EAGLE（复用目标模型隐藏状态，降延迟效果最好）。
-
-## 打开之后先看这几个数
-
-```bash
-vllm serve Qwen/Qwen3-32B \
-  --speculative-config '{"method": "draft_model", "model": "Qwen/Qwen3-0.6B", "num_speculative_tokens": 5}' \
-  --per-request-spec-decode-metrics summary
-```
-
-每个响应都会多一段（示意，字段有删减）：
-
-```json
-{
-  "metrics": {
-    "speculative_decoding": {
-      "mean_acceptance_length": 3.2,
-      "draft_acceptance_rate": 0.44,
-      "num_spec_steps": 100,
-      "num_accepted_draft_tokens": 220,
-      "num_draft_tokens": 500
-    }
-  }
-}
-```
-
-- `mean_acceptance_length`：每次验证平均推进几个 Token，含奖励 Token，等于 1 + 接受数 / 轮数，上限是 `num_speculative_tokens + 1`。
-- `draft_acceptance_rate`：猜出来的 Token 有多少被接受。
-- 两个数能互相核对：100 轮接受 220 个，长度 = 1 + 220/100 = 3.2；提满 5 个共 500 个，接受率 = 220/500 = 0.44。
-
-**接受长度 3.2 不等于快 3.2 倍。** 一轮的真实耗时是“草稿跑 k 次 + 大模型验证一次”：
+**接受长度 3.2 不等于快 3.2 倍。** 一轮的真实耗时是“草稿跑 k 次 + 目标模型验证一次”：
 
 ```
 提速 ≈ L × T / (T_verify + k × T_draft)
 ```
 
-L 是接受长度，T 是大模型普通一步的耗时。把它画出来看更直观：
+L 是接受长度，k 是每轮猜几个，T 是目标模型普通一步的耗时；T_verify 是一次验证的耗时，T_draft 是草稿一步的耗时。
 
 ![接受长度与真实提速的关系](imgs/posts/2026-11-25-speculative-decoding-llm-inference-acceleration/acceptance-vs-speedup.svg)
 
-草稿一步只有大模型的 1/15 时，约 2.2 倍；慢到 1/5，就只剩 1.6 倍。接受率完全一样，草稿慢一点收益就少一半。曲线在 1/2 附近跌破 1x —— 那已经不是“提效不明显”，而是负优化。
+### 为什么接受率高不代表提速一定高
 
-再看两个实操细节：
+把上式里的 T_draft 改小，倍数立刻不一样：接受长度 3.2、每轮猜 5 个时，草稿比目标模型快十几倍，能换来四五倍提速；草稿只快四五倍，就掉到两倍多。接受率和接受长度都没变，草稿一慢，提速明显缩水。草稿再慢下去，曲线会跌破 1x，那已经不是“提效不明显”，而是负优化。
 
-- 流式响应的 `metrics` 挂在最后一个 usage chunk 上，必须开 `stream_options.include_usage`（或服务端加 `--enable-force-include-usage`），否则拿不到。
-- 做 JSON、工具调用这类结构化输出时，部分草稿会先被语法约束剔除，它们算在 `num_draft_tokens` 里，不算进 `num_verified_draft_tokens`。看接受率时两个一起看。
-- 需要知道“是前两个位置准还是一开始就崩”，把 `--per-request-spec-decode-metrics` 换成 `detailed`，会多出每步的接受数组。这组指标标着 experimental，依赖它请锁版本。
+## 推测解码有哪些实现路线
 
-## 什么时候值得开
+既然验证规则是共通的，路线之间的差别只剩“草稿从哪来”。vLLM 官方文档把方法分成两类：模型类方法（EAGLE、MTP、独立草稿模型）延迟收益最好；N-gram 和 Suffix Decoding 这类简单方法收益小一些，但在高并发时不会额外增加计算负担。
 
-官方给的适用范围是中低 QPS、延迟敏感、受显存带宽限制的负载。落到本地 Agent 上，重点测这几种：
+| 路线 | 草稿从哪来 | 是否需要额外权重 | 适合什么 |
+| --- | --- | --- | --- |
+| 独立草稿模型 | 同词表、同架构的小号模型自回归生成 | 是，要外挂一个小模型 | 通用；输出风格越规律越准 |
+| 历史 Token 检索（N-gram） | 在已有 Token 序列里找重复片段，复制其后续 | 否 | 改代码、补文档等重复率高的输出 |
+| 历史回答检索（Suffix Decoding） | 除当前请求外，还在以往请求的回答里匹配 | 否 | 跨请求复用的 Agent 循环、反复采样执行的任务 |
+| 模型原生多 Token 预测（MTP） | 模型训练时自带的额外预测头 | 随模型附带 | 目标模型原生支持时 |
+| 隐藏状态草稿（EAGLE） | 用目标模型内部的隐含特征喂一个小网络 | 是，但草稿网络很轻 | 想要最好的延迟收益 |
+
+MTP 和 EAGLE 常被放在一起讲，但来源不同：前者是训练阶段就加进模型里的结构，后者是挂在目标模型外面、借用它内部特征的独立小网络。后面几篇会各自拆开讲：N-gram、草稿模型、Suffix Decoding、MTP、EAGLE，最后再用一篇讲引擎配置与性能评测。
+
+## 什么场景适合推测解码
+
+vLLM 给出的适用范围是中低 QPS、延迟敏感、受显存带宽限制的负载。落到本地 Agent 上，重点测这几种：
 
 - **代码生成与重构**：结构高度可预测，接受率高。
 - **Agent 工具调用**：参数格式固定，猜得准。
 - **长文输出**：Token 基数大，延迟收益被成倍放大。
 - **端侧推理**：单用户、无并发，正好踩在最舒服的区间。
-- **重复型任务**：改代码、自反思循环、多智能体共享上下文，用 Suffix 或 N-gram 往往比外挂小模型更划算。
+- **重复型任务**：改代码、自反思循环、多智能体共享上下文。
 
-> 反过来说，创意写作这类“下一句有一百种合理写法”的任务，小模型猜不中，别对它抱期望。
+> 反过来说，创意写作这类“下一句有一百种合理写法”的任务，草稿猜不中，别对它抱期望。
 
-三种情况会让它变成负优化：草稿太慢吃掉收益、接受率低到 0.2 以下、草稿模型的权重和 KV Cache 挤掉了本跑并发请求的显存。最后一种最隐蔽——批大小为 1 时多猜几个几乎免费，批大小到 256 时，每次拒绝都在烧算力。
+三种情况会让它变成负优化：草稿太慢吃掉收益、接受率低到 0.2 以下、草稿模型的权重和 KV Cache 挤掉了本跑并发请求的显存。最后一种最隐蔽——只有一个请求时，多猜几个几乎免费；并发达到几十上百时，每次拒绝都在烧算力。
 
-### 自适应验证：让引擎自己决定猜几个
+评估时不能只看接受率，ITL（Token 间延迟）明显下降、每秒 Token 数不比基线差、显存代价可以接受，三条同时满足才算真的变快了。具体怎么搭基线、怎么比对，留给实战篇。
 
-`enable_adaptive_verification` 会给每个候选位置估一个“存活概率”，在预算内挑概率最高的位置验证，而不是每轮都验证满。好处是一套配置能覆盖整个负载区间，不用随并发反复调 `num_speculative_tokens`。
+## 无损，但不是每次结果都一样
 
-代价是它默认关闭，主要支持 EAGLE、MTP、DFlash、DSpark 这类模型类草稿和 Suffix Decoding（N-gram 和独立草稿模型不在支持列表），并且需要全量 CUDA Graph，不支持 LoRA 和流水线并行。
+vLLM 官方把无损性拆成两层——理论无损和算法无损——再加一条明确不在保障范围内的东西。
 
-## 本地工具怎么开
+**理论无损**：拒绝采样在硬件数值精度范围内，和原模型同分布。
 
-Linux + NVIDIA 用 vLLM 最方便，其它环境各有对应开关：
+**算法无损**：靠两套测试兜底，拒绝采样最终能还原原模型的分布，贪心解码时开不开推测解码结果一致。
 
-| 工具 | 怎么开 | 适合谁 |
-| --- | --- | --- |
-| llama.cpp | `-md 草稿.gguf`；或 `--spec-type ngram-mod` | 想精细调参 |
-| Ollama | 用带 MTP 的模型标签，或 Modelfile 里写 `DRAFT` + `ollama create --experimental` | Mac 用户 |
-| LM Studio | 侧边栏选一个同词表的小模型当草稿 | 先体验 |
-| MLX-LM | `--draft-model` + `--num-draft-tokens` | Apple Silicon |
+不在保障范围内的是 logprobs 的稳定性：vLLM 不保证同一个请求多次运行得到相同的 logprobs。
 
-```bash
-# 草稿配对；-ngld 控制草稿放多少层进显存，避免挤占主模型的显存
-llama-server -m Qwen3-32B-Q4_K_M.gguf -md Qwen3-0.6B-Q8_0.gguf \
-  --spec-draft-n-max 5 -ngld 99 -ctkd q8_0
+所以“无损”不等于“每次跑出来一模一样”。浮点精度、批大小变化都会让两次运行的结果有细微差别：批量验证和逐个生成走的是不同的矩阵运算路径，舍入方式不同；两个候选分数接近时，一点误差就能让贪心结果分叉。
 
-# 改代码、重构：不需要草稿模型
-llama-server -m model.gguf --spec-type ngram-mod
-```
+## 推测解码不是一种算法，而是一类加速思路
 
-llama.cpp 的 `-ctkd` / `-ctvd` 可以量化草稿模型的 KV Cache，这个参数就是专门解决“草稿把显存吃光”的问题。
+先猜后验证，使得“猜什么、怎么猜”可以随意替换，验证规则却始终不变。理解了这一点，后面每种方法都只是回答了同一个问题：用什么最便宜的方式给出高命中率的候选。猜得越准，接受长度越长；草稿越便宜，单轮付出越低；两者共同决定最终能快多少。
 
-## 三个数一起量，才有结论
-
-只有 ITL（Token 间延迟）明显下降、吞吐不比基线差、显存代价可以接受，三条同时满足，才算真的变快了。只看接受率是典型的局部最优：接受率 0.8，显存被草稿模型吃光、并发腰斩，体验反而更差。
-
-量的时候用同一批真实 prompt，顺序建议这样：
-
-![开启顺序：先免费方案，再外挂模型，最后调参](imgs/posts/2026-11-25-speculative-decoding-llm-inference-acceleration/tuning-order.svg)
-
-0. 先跑不开推测解码的基线。vLLM 自带 `examples/features/speculative_decoding/spec_decode_offline.py`，直接用。
-1. 用 N-gram 或 Suffix 试免费的午餐。
-2. 上 Draft Model 对比；目标模型原生支持 MTP 就直接试 MTP。
-3. 接受率还是不行，再换 EAGLE 这类专门训练的草稿头。
-4. 最后才是调 `num_speculative_tokens` 和开自适应验证。
-
-参考：[vLLM Speculative Decoding](https://docs.vllm.ai/en/v0.32.0/features/speculative_decoding/)、[Per-Request Acceptance Metrics](https://docs.vllm.ai/en/latest/features/speculative_decoding/acceptance_metrics/)、[Adaptive Verification](https://docs.vllm.ai/en/latest/features/speculative_decoding/adaptive_verification/)、[Suffix Decoding](https://docs.vllm.ai/en/latest/features/speculative_decoding/suffix/)、[llama.cpp Speculative Decoding](https://github.com/ggml-org/llama.cpp/blob/master/docs/speculative.md)、[LM Studio Speculative Decoding](https://lmstudio.ai/docs/app/advanced/speculative-decoding)。
+参考：[Fast Inference from Transformers via Speculative Decoding](https://arxiv.org/abs/2211.17192)、[Accelerating Large Language Models with Speculative Sampling](https://arxiv.org/abs/2302.01318)、[EAGLE](https://arxiv.org/abs/2401.15077)、[vLLM Speculative Decoding](https://docs.vllm.ai/en/stable/features/speculative_decoding/)、[vLLM Suffix Decoding](https://docs.vllm.ai/en/latest/features/speculative_decoding/suffix/)。
 
 ---
 

@@ -1,0 +1,25 @@
+{{- /*
+  自定义 head 追加内容。PaperMod 的 head.html 末尾会调用此 partial。
+  用途：在首屏渲染前确定明暗主题，避免深浅主题切换时闪白。
+  三态逻辑与 header.html 保持一致：pref-theme = dark / light / 其余（含缺失）视为 auto，
+  即跟随系统 prefers-color-scheme。
+*/ -}}
+{{- /*
+  color-scheme 只写 light dark 会让浏览器按"跟随系统"渲染滚动条等原生控件，
+  用户手动锁定主题时两边会不一致。这里在置色脚本里按实际主题动态设置，初始只声明 light。
+*/ -}}
+<meta name="color-scheme" content="light">
+<script>
+    (function () {
+        var root = document.documentElement;
+        var pref = localStorage.getItem('pref-theme');
+        var systemDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+        var dark = pref === 'dark' || (pref !== 'light' && systemDark);
+        root.classList.toggle('dark', dark);
+        root.setAttribute('data-theme', dark ? 'dark' : 'light');
+        // 让滚动条等原生控件跟随实际主题，而不是跟随系统
+        root.style.colorScheme = dark ? 'dark' : 'light';
+        // 首屏底色与主题变量一致，避免加载期间白闪
+        root.style.backgroundColor = dark ? 'rgb(29, 30, 32)' : 'rgb(255, 255, 255)';
+    })();
+</script>

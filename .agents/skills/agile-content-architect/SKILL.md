@@ -83,13 +83,13 @@ compatibility: Python 3.8+（仅标准库）。配图与封面另需 `llm`（已
 | --- | --- | --- |
 | 步骤、分支、调用顺序、状态变化、实体关系 | Mermaid | `.agents/skills/image-toolkit/mermaid-diagrams/SKILL.md` |
 | 光谱、程度对比、此消彼长、带标注的示意曲线、需要精确控制版式 | svgkit | `.agents/skills/image-toolkit/svg-concept-diagrams/SKILL.md` |
-| 照片、插画、封面 | gen_image.py | 见第 5 节 |
+| 照片、插画、hero 图 | gen_image.py | 见第 5 节 |
 
 动手前**先读对应子 skill 的 SKILL.md**，不要凭印象写坐标或语法。
 
 **落盘与校验：**
 
-- SVG 存到 `static/imgs/posts/<Date>-<slug>/`，kebab-case 命名，正文引用 `imgs/posts/<Date>-<slug>/xxx.svg`，与封面同目录。生成脚本放 `/tmp`，只把成品放进仓库。
+- SVG 存到 `static/imgs/posts/<Date>-<slug>/`，kebab-case 命名，正文引用 `imgs/posts/<Date>-<slug>/xxx.svg`，与 hero 图同目录。生成脚本放 `/tmp`，只把成品放进仓库。
 - Mermaid 直接写正文的 ```` ```mermaid ```` 代码块，博客已支持渲染（见 `layouts/_default/_markup/render-codeblock-mermaid.html`）。写完用 `mermaid-diagrams/scripts/mmd_lint.py` 查语法。
 - 公众号、知乎不渲染 Mermaid 和外部 SVG，要分发过去时再用 `mermaid-diagrams/scripts/render-diagram.js` 导出图片。
 
@@ -109,7 +109,7 @@ compatibility: Python 3.8+（仅标准库）。配图与封面另需 `llm`（已
 - **读者**：读者能知道问题是什么、为什么重要、机制怎么运作、结论怎么得出吗？
 - **表达**：有空话、重复、套话、过度修饰、无意义过渡句吗？
 - **风格**：符合示例的表达习惯吗？有机械的 AI 痕迹吗？还残留“【大白话结论】”这类方括号标签吗（有就改成引用块）？
-- **发布**：front matter、slug、文件名、页尾合规吗？tag 是否先用 `list_tags.py` 对照过、复用为主、新增不超过 1 个？图片路径与文章日期、slug 一致吗？封面走了第 5 节两步流程吗？正文配图在 Step 6 补过，并且每张都亲眼看过吗？
+- **发布**：front matter、slug、文件名、页尾合规吗？tag 是否先用 `list_tags.py` 对照过、复用为主、新增不超过 1 个？图片路径与文章日期、slug 一致吗？hero 图走了第 5 节两步流程吗？正文配图在 Step 6 补过，并且每张都亲眼看过吗？
 
 发现问题直接改，不要只输出审校意见，除非用户要审阅报告。
 
@@ -176,7 +176,7 @@ compatibility: Python 3.8+（仅标准库）。配图与封面另需 `llm`（已
 新建文章或需要生成文件名时，**必须在博客仓库根目录**执行：
 
 ```bash
-~/.local/share/dsh-python/bin/python ".agents/skills/agile-content-architect/scripts/now.py" --all
+python3 ".agents/skills/agile-content-architect/scripts/now.py" --all
 ```
 
 输出 `Date`、`Datetime`、`Year`，三个值取自同一时刻：
@@ -208,7 +208,7 @@ compatibility: Python 3.8+（仅标准库）。配图与封面另需 `llm`（已
 写 tag 之前先在仓库根目录跑一次：
 
 ```bash
-~/.local/share/dsh-python/bin/python ".agents/skills/agile-content-architect/scripts/list_tags.py"
+python3 ".agents/skills/agile-content-architect/scripts/list_tags.py"
 ```
 
 输出所有非草稿文章已在使用的 tag、使用篇数和所属分类。`--min-count 2` 只看复用了两次以上的，`--search <关键词>` 用来确认某个想写的 tag 是否已经存在（不区分大小写）。
@@ -233,19 +233,18 @@ compatibility: Python 3.8+（仅标准库）。配图与封面另需 `llm`（已
 
 文件名日期、front matter 日期、图片目录日期三者必须一致，目录名中的日期和 slug 必须与文件名完全一致。已有文章沿用原图片目录，改写不迁移资源。
 
-## 5. 封面与正文配图生成
+## 5. hero 图与正文配图生成
 
-正文配图和封面都由本节流程生成；区别只在 `--cover`。**所有命令都在博客仓库根目录执行**——`gen_image.py` 靠根目录的 `hugo.yml` 定位仓库，在别处执行会以退出码 2 失败。
+正文配图和 hero 图都由本节流程生成；区别只在 `--cover`。**所有命令都在博客仓库根目录执行**——`gen_image.py` 靠根目录的 `hugo.yml` 定位仓库，在别处执行会以退出码 2 失败。
 
-封面尺寸固定 1280×545；正文图宽度不得小于 1280。图片内不放文字，标题留给文章本身。**顺序固定两步：先 promptsmith 出提示词，再出图。** 手写提示词容易漏维度或用错术语（给水墨套摄影 bokeh 就是典型）。
+hero 图尺寸固定 1280×545；正文图宽度不得小于 1280。图片内不放文字，标题留给文章本身。**顺序固定两步：先 promptsmith 出提示词，再出图。** 手写提示词容易漏维度或用错术语（给水墨套摄影 bokeh 就是典型）。
 
 ### 第 1 步：用 promptsmith 生成提示词
 
 ```bash
-PY=~/.local/share/dsh-python/bin/python
-$PY ".agents/skills/image-toolkit/promptsmith/scripts/promptsmith.py" list                       # 13 个主题及字段顺序
-$PY ".agents/skills/image-toolkit/promptsmith/scripts/promptsmith.py" detect "发光的服务器塔，冷蓝光"   # 建议主题
-$PY ".agents/skills/image-toolkit/promptsmith/scripts/promptsmith.py" show tech_ai                # 该主题字段与术语库
+python3 ".agents/skills/aigc-toolkit/promptsmith/scripts/promptsmith.py" list                       # 13 个主题及字段顺序
+python3 ".agents/skills/aigc-toolkit/promptsmith/scripts/promptsmith.py" detect "发光的服务器塔，冷蓝光"   # 建议主题
+python3 ".agents/skills/aigc-toolkit/promptsmith/scripts/promptsmith.py" show tech_ai                # 该主题字段与术语库
 ```
 
 按 `show` 给出的字段顺序写一份 JSON，然后 compose：
@@ -265,21 +264,21 @@ $PY ".agents/skills/image-toolkit/promptsmith/scripts/promptsmith.py" show tech_
 ```
 
 ```bash
-$PY ".agents/skills/image-toolkit/promptsmith/scripts/promptsmith.py" compose cover.json -o /tmp/cover_prompt.txt
+python3 ".agents/skills/aigc-toolkit/promptsmith/scripts/promptsmith.py" compose cover.json -o /tmp/cover_prompt.txt
 ```
 
 注意事项：
 
 - 字段名写错，`compose` 会打印“错误：主题不认识这些字段”并列出可用字段——**但它退出码仍是 0**，必须看输出文字判断，不能只看返回码。少填字段不报错，只是提示词会变素。
 - compose 会顺带输出该主题的默认负面提示词，需要时可以 `--negative-out` 另存。
-- 主题建议：技术/产品 `tech_ai` 或 `product`；抽象构成 `abstract_geometric`；人物 `portrait`；国风 `chinese_aesthetic`。`infographic` 主题不存在，封面不要指望它——文生图无法保证结构图的逻辑正确。
+- 主题建议：技术/产品 `tech_ai` 或 `product`；抽象构成 `abstract_geometric`；人物 `portrait`；国风 `chinese_aesthetic`。`infographic` 主题不存在，hero 图不要指望它——文生图无法保证结构图的逻辑正确。
 - promptsmith 输出英文提示词（贴合模型训练分布）；文章标题和 alt 仍用中文。
 - 对出图不满意时，改 JSON 的 `slots` 重新 compose，不要手改提示词文件，否则会丢掉该主题的顺序约束。
 
 ### 第 2 步：出图
 
 ```bash
-$PY ".agents/skills/agile-content-architect/scripts/gen_image.py" \
+python3 ".agents/skills/agile-content-architect/scripts/gen_image.py" \
   --slug <slug> --date <Date> -i /tmp/cover_prompt.txt \
   --cover --alt "<图片说明>"
 ```
@@ -331,7 +330,7 @@ categories:
 
 ## 7. 最终输出规则
 
-- **新建文章**：按仓库约定生成文件，文件名用 `now.py` 的日期；正文开头放封面图（若生成），结尾放固定页尾。
+- **新建文章**：按仓库约定生成文件，文件名用 `now.py` 的日期；正文开头放 hero 图（若生成），结尾放固定页尾。
 - **改写文章**：保留原有 front matter、slug、发布时间和资源路径，除非用户明确要求改。
 - **润色**：只输出修改后的文本，不加 front matter、图片或页尾。
 - **构思**：输出核心观点、论证结构和资料缺口，不写完整文章。

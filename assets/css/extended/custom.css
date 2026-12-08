@@ -26,6 +26,24 @@ body {
     line-height: 1.6;
     margin: 0;
 }
+
+html {
+    scrollbar-color: var(--tertiary) var(--theme);
+}
+
+html::-webkit-scrollbar,
+html::-webkit-scrollbar-track {
+    background-color: var(--theme);
+}
+
+.toc .inner {
+    scrollbar-color: var(--border) var(--theme);
+}
+
+.toc .inner::-webkit-scrollbar-track {
+    background-color: var(--theme);
+}
+
 /* 链接样式 */
 .post-content a {
     color: #0969da;
@@ -57,6 +75,10 @@ body {
 .post-content img {
     margin: auto;
     padding-bottom: 16px;
+}
+
+.post-content pre.mermaid {
+    text-align: center;
 }
 
 .post-content h3,.post-content h4,.post-content h5,.post-content h6 {
@@ -131,4 +153,56 @@ body {
     margin-left: auto;
     margin-right: auto;
     display: block;
+}
+/* 主题切换按钮：auto / dark / light 三态图标
+   - 三种状态都保持同一尺寸（24×24 图标框），按钮宽度和位置不随状态跳动
+   - auto 状态把月亮和太阳并排显示，中间留 4px 间隙，表示"跟随系统"
+   - 颜色统一用 currentColor，随主题自动取色
+*/
+button#theme-toggle {
+    padding: 0;
+    display: inline-flex;
+    align-items: center;
+}
+
+button#theme-toggle svg {
+    width: 20px;
+    height: 20px;
+    flex: none;
+}
+
+/* 覆盖主题里按亮暗直接显隐单个图标的规则，改由 data-theme-mode 决定 */
+body.dark #moon,
+body:not(.dark) #sun {
+    display: inline-block;
+}
+
+body[data-theme-mode="auto"] #theme-toggle {
+    gap: 4px;
+}
+
+/* auto：两个图标都显示，但当前系统对应的那个更亮，另一个压暗 */
+body[data-theme-mode="auto"].dark #theme-toggle #sun,
+body[data-theme-mode="auto"]:not(.dark) #theme-toggle #moon {
+    opacity: 0.45;
+}
+
+/* 锁定态：只显示一个图标，并压缩成单图标的宽度，避免按钮变宽 */
+body[data-theme-mode="dark"] #theme-toggle #sun,
+body[data-theme-mode="light"] #theme-toggle #moon {
+    display: none;
+}
+
+/* 三态共用一个 44px 宽的图标槽：auto 显示两枚图标，锁定态在槽内居中显示一枚，
+   这样切换状态时按钮宽度和后续文字（| English）的位置完全不跳动 */
+button#theme-toggle {
+    width: 44px;
+    justify-content: center;
+}
+
+/* 主题按钮自带 26px 字号，内联 svg 会继承 line-height，导致按钮高度多出 ~10px、
+   图标整体偏下。把按钮的行高压到与图标一致，图标才能和左侧标题、右侧语言切换对齐 */
+button#theme-toggle {
+    font-size: 0;
+    line-height: 0;
 }
