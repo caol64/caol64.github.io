@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 390" width="900" height="390" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Noto Sans SC, sans-serif">
+  <rect width="900" height="390" fill="#ffffff"/>
+  <text x="450" y="36" font-size="20" fill="#334155" text-anchor="middle" font-weight="700">Suffix Decoding 找的是最长的历史重合片段</text>
+  <text x="450" y="64" font-size="13" fill="#64748b" text-anchor="middle">找到匹配后，紧跟着的 Token 才是可用候选</text>
+
+  <text x="36" y="126" font-size="12" fill="#334155" font-weight="700">当前序列</text>
+  <text x="36" y="207" font-size="12" fill="#334155" font-weight="700">历史 A · 匹配 4 个</text>
+  <text x="36" y="288" font-size="12" fill="#334155" font-weight="700">历史 B · 匹配 2 个</text>
+
+  <rect x="250" y="98" width="76" height="42" rx="6" fill="#fffbeb" stroke="#f59e0b" stroke-width="1.5"/>
+  <rect x="334" y="98" width="76" height="42" rx="6" fill="#fffbeb" stroke="#f59e0b" stroke-width="1.5"/>
+  <rect x="418" y="98" width="76" height="42" rx="6" fill="#fffbeb" stroke="#f59e0b" stroke-width="1.5"/>
+  <rect x="502" y="98" width="76" height="42" rx="6" fill="#fffbeb" stroke="#f59e0b" stroke-width="1.5"/>
+  <text x="288" y="124" font-size="12" fill="#92400e" text-anchor="middle">total</text>
+  <text x="372" y="124" font-size="12" fill="#92400e" text-anchor="middle">+=</text>
+  <text x="456" y="124" font-size="12" fill="#92400e" text-anchor="middle">item</text>
+  <text x="540" y="124" font-size="12" fill="#92400e" text-anchor="middle">.</text>
+
+  <rect x="250" y="179" width="76" height="42" rx="6" fill="#f3e8ff" stroke="#7c3aed" stroke-width="1.5"/>
+  <rect x="334" y="179" width="76" height="42" rx="6" fill="#f3e8ff" stroke="#7c3aed" stroke-width="1.5"/>
+  <rect x="418" y="179" width="76" height="42" rx="6" fill="#f3e8ff" stroke="#7c3aed" stroke-width="1.5"/>
+  <rect x="502" y="179" width="76" height="42" rx="6" fill="#f3e8ff" stroke="#7c3aed" stroke-width="1.5"/>
+  <rect x="586" y="179" width="92" height="42" rx="6" fill="#ecfdf5" stroke="#10b981" stroke-width="1.5"/>
+  <text x="288" y="205" font-size="12" fill="#5b21b6" text-anchor="middle">total</text>
+  <text x="372" y="205" font-size="12" fill="#5b21b6" text-anchor="middle">+=</text>
+  <text x="456" y="205" font-size="12" fill="#5b21b6" text-anchor="middle">item</text>
+  <text x="540" y="205" font-size="12" fill="#5b21b6" text-anchor="middle">.</text>
+  <text x="632" y="205" font-size="12" fill="#047857" text-anchor="middle" font-weight="700">price</text>
+
+  <rect x="250" y="260" width="76" height="42" rx="6" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1.5"/>
+  <rect x="334" y="260" width="76" height="42" rx="6" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1.5"/>
+  <rect x="418" y="260" width="76" height="42" rx="6" fill="#f3e8ff" stroke="#7c3aed" stroke-width="1.5"/>
+  <rect x="502" y="260" width="76" height="42" rx="6" fill="#f3e8ff" stroke="#7c3aed" stroke-width="1.5"/>
+  <rect x="586" y="260" width="92" height="42" rx="6" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1.5"/>
+  <text x="288" y="286" font-size="12" fill="#64748b" text-anchor="middle">avg</text>
+  <text x="372" y="286" font-size="12" fill="#64748b" text-anchor="middle">+=</text>
+  <text x="456" y="286" font-size="12" fill="#5b21b6" text-anchor="middle">item</text>
+  <text x="540" y="286" font-size="12" fill="#5b21b6" text-anchor="middle">.</text>
+  <text x="632" y="286" font-size="12" fill="#64748b" text-anchor="middle">name</text>
+
+  <rect x="36" y="331" width="828" height="38" rx="7" fill="#f8fafc" stroke="#cbd5e1"/>
+  <text x="54" y="355" font-size="12" fill="#475569">优先采用历史 A 的较长匹配</text>
+  <text x="278" y="355" font-size="12" fill="#64748b">→</text>
+  <text x="304" y="355" font-size="12" fill="#047857" font-weight="700">候选：price</text>
+  <text x="444" y="355" font-size="11" fill="#64748b">颜色：当前结尾 / 历史匹配 / 续写候选</text>
+</svg>

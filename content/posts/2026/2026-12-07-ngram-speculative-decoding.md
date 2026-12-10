@@ -1,6 +1,6 @@
 ---
 author: "路边的阿不"
-title: 推测解码：N-gram——不需要草稿模型也能加速
+title: 推测解码：N-gram——从历史 Token 里找候选
 slug: ngram-speculative-decoding
 description: ""
 date: 2026-12-07 17:13:04
@@ -18,141 +18,84 @@ categories:
 
 ![N-gram 推测解码示意：匹配历史 Token 片段，复制其后续内容交给目标模型验证](imgs/posts/2026-12-07-ngram-speculative-decoding/hero.webp)
 
-让 AI 照着前一个函数，再写一个差不多的小函数。它写的时候，上一段代码明明就在眼前，却还得一个字一个字重新打一遍。这些内容几分钟前刚刚生成过，模型却没法回头指着它们说“照抄这段”。
+让模型改写代码时，有时会再次写出已经出现过的结构：循环、字段名、错误处理或固定格式的工具参数。普通解码仍会逐个生成这些 Token；N-gram 推测解码则尝试从当前 Token 历史里找相同片段，把它后面的 Token 当候选交给目标模型检查。
 
-N-gram 推测解码做的就是这件事：不训练任何模型，直接在已有的 Token 里找重复片段，把片段后面的内容当作草稿交给目标模型验证。[上一篇](/posts/2026/11/speculative-decoding-llm-inference-acceleration/)列过推测解码的几条实现路线，它属于其中额外代价最小的一类：不需要额外的模型，也不用训练。
+它不需要单独的草稿模型，也不理解代码含义。上一篇介绍了推测解码的通用验证过程；N-gram 只是把“候选从哪里来”换成了历史检索。
 
-## 它和 N-gram 语言模型不是一回事
+## 它查找的是 Token 片段，不是词语
 
-N-gram 语言模型靠统计：“`I want to` 后面接 `go` 的概率是多少”。这里说的 N-gram 完全不看概率，只在历史 Token 序列里找和当前结尾相同的片段，命中了就复制它后面的内容。
+N-gram 这个名字容易让人想到传统的 N-gram 语言模型。传统模型统计“某段序列之后，各个 Token 出现的概率”；这里讨论的检索式 N-gram，则是拿当前结尾的一段 Token 去历史中找完全相同的片段，再复制它后面的候选。
 
-这套做法最早叫 Prompt Lookup Decoding，后来被收进 vLLM，方法名就叫 `ngram`。它属于推测解码里“没有草稿模型”的那一类，草稿生成器换成了一个检索器。
+下面用代码说明这个过程。方括号里的内容只是为了讲解而划分的示意 Token，不代表某个实际 tokenizer 一定会这样切分：
 
-> 它不预测未来，只假设“之前这么写过，这次大概率也会这么写”。
-
-## 一个具体例子：从历史里捡回候选
-
-把上面的代码按 Token 切开看。`calculate_total` 里已经有这么一段：
-
-```
-total += item.price
-return total
+```text
+历史： [total] [+=] [item] [.] [price] [换行] [return] ...
+当前： [total] [+=] [item] [.]
 ```
 
-当前轮到 `calculate_average`，模型刚写完 `total += item.`，最后的三个 Token 是 `+= item .`。检索器拿这三个 Token 当 Key，在整段历史里往回找：
+如果当前末尾的 `[+=] [item] [.]` 在历史里出现过，检索器就可以把其后面的 `[price] [换行] [return] ...` 作为草稿。它不判断 `item.price` 是否符合代码语义；只要片段重复，就提出候选。
 
-![N-gram 草稿的生成过程：取上下文尾部做 Key，在历史里匹配，复制后续 Token 作为草稿，截到 K 个再交给目标模型验证](imgs/posts/2026-12-07-ngram-speculative-decoding/ngram-draft-from-history.svg)
+![检索式 N-gram 示意：把当前结尾的 Token 片段与历史片段对齐，复制匹配位置之后的内容作为候选；Token 切分仅供说明](imgs/posts/2026-12-07-ngram-speculative-decoding/ngram-draft-from-history.svg)
 
-命中之后，后面跟着的 `price`、换行、`return` 被原样抄出来当候选。草稿器不懂 Python，也不知道 `item.price` 是什么，它只是把一个历史片段的续写搬了过来。
+候选是否保留，仍由目标模型决定。它可以接受一段前缀，在第一个分歧位置改用自己的 Token，并丢弃后续候选；这些规则和[推测解码基础篇](/posts/2026/11/speculative-decoding-llm-inference-acceleration/)相同。
 
-至于这些候选能不能收，还是上一篇那套规则：目标模型一次前向把它们全部核一遍，从左往右比对，遇到第一个不同意的位置就停下。
+## N、M、K 是解释用的记号
 
-## 三个容易混淆的量
+为了描述这个过程，可以把三个长度分别记作 N、M、K：
 
-上面的例子里出现了三个长度，它们分工不同：
-
-| 记号 | 是什么 | 上面例子里的值 | 影响 |
-| --- | --- | --- | --- |
-| N | 查找用的 Key 有多长 | 3（`+= item .`） | 太短容易误匹配，太长常常找不到 |
-| M | 命中后最多抄多少个 Token | 5（`price` 到 `return`） | 抄得越多，单轮可能推进越多，但后面越容易被拒 |
-| K | 这一轮最多送几个草稿去验证 | 4 | 引擎每轮的总预算，决定一轮最多推进多远 |
-
-这三个是描述算法的符号，各引擎叫法不同，具体参数留到下面的“上手”一节。
-
-## 为什么拿走它也不影响输出
-
-N-gram 只决定“提什么候选”，不决定“写什么”。最终输出仍然由目标模型验证和采样产生，所以候选的来源不影响分布，跟草稿模型是同一个道理。
-
-具体到失败情况：
-
-- 匹配上了，不代表目标模型会接受；
-- 匹配不上，只是这一轮没有草稿，退回普通解码，不会写错字；
-- 候选被拒，目标模型在自己不认同的位置给出正确的 Token，后面的候选作废。
-
-它唯一可能拖慢速度的情况是检索本身开销太大——这是代价问题，不是正确性问题。
-
-## 不同引擎怎么实现
-
-各家实现的差别集中在两件事：拿什么当 Key、找到之后抄什么。**Key 就是拿上下文末尾的几个 Token 当搜索词。** llama.cpp 目前有五种自推测实现，vLLM 有 `ngram`，放在一起对照。
-
-### Prompt Lookup：只在当前请求里找
-
-vLLM 的 `ngram` 在这次的 prompt 和已生成内容里找匹配，没有跨请求的索引，也不需要任何额外权重：它的配置里没有 `model` 这个字段，因为本来就没有草稿模型可指。窗口参数见下面的“上手”一节。
-
-### 哈希索引：别每次线性扫描
-
-最笨的做法每轮都要从头扫一遍历史，上下文一长，这个开销就不可忽略。哈希表就是为了省这一步：按指纹把每段 n-gram 存起来，查的时候直接定位，不用一段段比对。
-
-llama.cpp 的 `ngram-map-k` 就是这么做的：维护一张当前上下文窗口内的 n-gram 哈希表，命中后抄后面的 m-gram。`ngram-map-k4v` 在同一个 Key 后面记最多 4 个候选续写，按出现次数挑最可能的那个，适合“同一个开头、好几种结尾”的场景；文档标注它还是实验性的。
-
-### ngram-mod：跨请求共享的哈希池
-
-`ngram-mod` 是 llama.cpp 里最省心的一档，本地跑模型时值得先试。它的做法和前面几种不同：存的是“哈希 → 下一个 Token”，不是“哈希 → 下一段”。
-
-![ngram-mod 的共享哈希池：历史 Token 算哈希存入池中，推测时滚动哈希逐个取下一个 Token 扩展草稿，池子在所有 server slot 之间共享](imgs/posts/2026-12-07-ngram-speculative-decoding/ngram-mod-hash-pool.svg)
-
-- 入库：对每个 n-gram 算一个哈希，记下它后面出现的那个 Token；
-- 推测：对最近 n 个 Token 算一个哈希，从池里取下一个 Token，把新 Token 接上再算一次，一路扩下去；每挪一个 Token 只改动哈希里的一小段，不用重算整串，这就是“滚动哈希”；
-- 开销：只有几 MB 的量级，内存和计算都不随上下文变长，草稿长度也逐次不同。
-
-关键在最后一点：**所有 server slot 共用一个哈希池**。一个 slot 就是一个并发会话，所以不同请求积累的 Token 模式会在池子里碰头，一份请求里没有的重复，可能来自另一个请求。这也意味着它不是语义记忆——共享的是 Token 序列，不是对内容的理解。
-
-默认值偏保守，能直接开。文档还明确写了：查找长度设太小不推荐，MoE 模型需要更长的草稿。
-
-### 一张表看清区别
-
-| 实现（llama.cpp） | 查找方式 | 草稿来源 | 是否跨请求 | 主要代价 |
-| --- | --- | --- | --- | --- |
-| `ngram-simple` | 在历史里找最近一次匹配 | 匹配位置后的 m 个 Token | 否 | 最直观，长上下文下查找开销明显 |
-| `ngram-map-k` | 当前上下文窗口内的 n-gram 哈希表 | 匹配后的 m-gram | 否 | 需要维护哈希表 |
-| `ngram-map-k4v` | 哈希表，每个 Key 记 4 个候选 | 频次最高的 m-gram | 否 | 实验性实现 |
-| `ngram-mod` | 跨 slot 共享的哈希池 | 逐 Token 取下一个 | 是 | 哈希碰撞会覆盖旧条目，模式质量取决于池子 |
-| `ngram-cache` | 统计短 n-gram 的概率 | 按统计概率生成 | 文档未说明 | 更像统计模型，效果依赖统计质量 |
-
-这几种不是版本升级关系，是几种不同的检索策略。`ngram-cache` 走的是统计路线，和前面几种“复制后续”的做法并不相同。
-
-> 别和模型自带的 Engram 表搞混。那张表是训练出来的参数，几十 GB 起步，每次生成都要用，量化得多准直接影响输出质量；这里说的 N-gram 只是推理时从上下文里临时找的草稿，不占权重、不改输出。名字像，干的是两件事。
-
-## 什么时候用得上
-
-N-gram 能不能起作用，只取决于一个前提：**当前上下文里存在可以匹配的重复片段**。
-
-- **代码改写与补全**：函数结构、循环、异常处理、变量名都会重复出现，改一个函数时往往在照抄邻近函数的骨架。这是它最舒服的场景。
-- **Agent 工具调用**：JSON 参数、固定的工具名和字段结构都高度重复。但不同参数值匹配不上，只有同一种调用反复出现时才有效。
-- **复述型长输出**：推理过程里写过的结论，在最终回答里再写一遍；Markdown 文档的固定章节结构；摘要任务里直接引用原文。
-- **跨请求重复**：同一个 Agent 反复执行相似的工具调用，或者多个请求都在处理同一套代码库。llama.cpp 的共享哈希池就是为这个设计的，vLLM 的 `ngram` 目前只在单次请求里找。
-
-> 判断标准很简单：输入和输出之间、输出和历史之间的“复制粘贴”有多少。几乎没有复制的任务，N-gram 带来的只有检索开销。
-
-## 什么时候它白忙
-
-| 问题 | 原因 | 怎么应对 |
+| 记号 | 含义 | 作用 |
 | --- | --- | --- |
-| 没有重复模式 | 创意写作、开放式问答，每句话都是新的 | 换草稿模型或直接不开 |
-| 窗口太严或太松 | 太短容易匹配到无关片段，太长又找不到完全相同的重复 | 试着调整窗口区间，或改用 `ngram-mod` |
-| 草稿太长，被拒多 | 抄得越远，偏离目标模型思路的可能性越大 | 收紧最大草稿长度，看接受率 |
-| 检索本身有成本 | 哈希表、滚动计算、内存访问都不是免费的 | 长上下文、高并发时单独看一下检索耗时 |
-| 瓶颈不在解码 | 模型受计算量、调度或其他资源限制 | 这类负载本来就不是它的战场 |
+| N | 用来查找的 Token 片段长度 | 太短时更容易匹配到不相关片段；太长时更难找到重复 |
+| M | 命中后提出的候选长度 | 候选越长，单轮可能推进得越多；但后续位置也可能更早被拒绝 |
+| K | 目标模型这一轮最多检查的草稿 Token 数 | 限制每轮验证的候选数量 |
 
-vLLM 的文档把这一点说得很清楚：n-gram 和 Suffix 这类简单方法提速幅度小于模型类方法，但高并发时不会给负载额外加码。它们赢在“不花钱”，不是赢在“跑得最快”。
+这只是帮助理解的通用记号，不是所有引擎共同使用的参数名。某些实现会动态决定候选长度，也可能只暴露其中一部分设置。
 
-## 上手：两个引擎的开法
+## 不同实现怎样保存历史
 
-vLLM 这边，以下面的最短配置起步：
+实现之间的差别主要有两点：如何找到匹配片段，以及命中后怎样保存和扩展候选。以 llama.cpp 和 vLLM 的官方文档为例：
+
+| 实现 | 候选查找方式 | 需要留意的地方 |
+| --- | --- | --- |
+| vLLM `ngram` | 在当前请求的 Token 序列中做 prompt lookup | 用 `num_speculative_tokens` 设置草稿预算，并可配置查找范围 |
+| llama.cpp `ngram-simple` | 在历史里找匹配的 N-gram，再复制后续 M 个 Token | 过程直观，依赖历史中已有重复 |
+| llama.cpp `ngram-map-k` / `ngram-map-k4v` | 用 N-gram Key 索引候选续写；`k4v` 最多跟踪四种续写 | `k4v` 在文档中标为实验性 |
+| llama.cpp `ngram-mod` | 对 N-gram 算哈希，保存哈希对应的下一个 Token | 哈希池由所有 server slot 共享，逐 Token 扩展草稿 |
+| llama.cpp `ngram-cache` | 根据短 N-gram 的统计信息生成候选 | 与直接复制历史后续的实现不同；可加载外部统计数据 |
+
+`ngram-mod` 不是把整段文本存成一条条可读记录。它为 N-gram 计算哈希并记录后继 Token；查找时从当前末尾的 N 个 Token 计算滚动哈希，取出下一个 Token 后再继续查找。llama.cpp 文档将其描述为轻量实现（约 16 MB），并说明哈希池在 server slot 之间共享。
+
+![ngram-mod 工作方式：多个 server slot 共用哈希池；每次用末尾 Token 片段查找一个后继 Token，再把新 Token 接入下一次查找](imgs/posts/2026-12-07-ngram-speculative-decoding/ngram-mod-hash-pool.svg)
+
+共享意味着一个请求可以利用其他请求留下的重复 Token 模式。它不是语义记忆：池子记录的是哈希和后继 Token，而不是“理解了”另一条请求的内容。若服务要求请求之间完全隔离，需要把这种共享行为纳入引擎选择与部署设计。
+
+## 什么情况下它可能有用
+
+N-gram 是否能提出有用候选，关键看当前可见的 Token 历史里有没有重复片段。代码改写、重复的工具调用格式、引用原文或反复出现的文档结构，可能提供这样的片段；开放式回答和创意文本则未必有。
+
+没有匹配时，草稿器提不出可用候选，解码就接近普通路径；匹配上了也不代表目标模型会接受。检索本身、批量验证和调度都有成本，所以“没有额外草稿模型”不等于“零开销”或“一定更快”。
+
+> N-gram 适合先做小规模对照，而不是凭任务名称推断收益。相同任务里的重复程度、目标模型和并发负载都会影响结果。
+
+## vLLM 与 llama.cpp 的配置示例
+
+下面的参数来自两套引擎的官方文档。名称和含义并不完全对应，实际可用选项还会随版本变化；先核对正在使用的版本。
+
+vLLM 的 `ngram` 配置示例：
 
 ```bash
-vllm serve Qwen/Qwen3-32B \
+vllm serve Qwen/Qwen3-8B \
   --speculative-config '{
     "method": "ngram",
-    "num_speculative_tokens": 4,
-    "prompt_lookup_min": 2,
-    "prompt_lookup_max": 5
+    "num_speculative_tokens": 5,
+    "prompt_lookup_min": 1,
+    "prompt_lookup_max": 4
   }'
 ```
 
-`num_speculative_tokens` 是每轮送几个去验证（上文的 K），`prompt_lookup_min` / `prompt_lookup_max` 是查找窗口的两端。窗口只写上限也能起步。
+这里 `num_speculative_tokens` 是每轮草稿预算；`prompt_lookup_min` 和 `prompt_lookup_max` 控制 prompt lookup 使用的匹配范围。具体支持的键和默认值以当前 vLLM 文档为准。
 
-llama.cpp 这边，`ngram-mod` 一行就能开：
+llama.cpp 的 `ngram-mod` 示例：
 
 ```bash
 llama-server -m model.gguf \
@@ -162,45 +105,19 @@ llama-server -m model.gguf \
   --spec-ngram-mod-n-max 64
 ```
 
-`--spec-type ngram-mod` 选的就是共享哈希池这一档，也可以直接写 `--spec-default`；`n-match` 是查找长度（相当于 N），`n-min` / `n-max` 是草稿长度的区间，不是固定值。
+`n-match` 是查找用的 N-gram 长度；`n-min` 和 `n-max` 是 llama.cpp 文档所列的推测 Token 数量下限和上限。它们和 vLLM 的 prompt lookup 参数不是同一组旋钮，不能直接互换。
 
-两边的参数不是一一对应的：vLLM 只有一个查找窗口区间加一个总预算，llama.cpp 有查找长度加草稿长度区间，还能把多个实现用逗号叠起来。把一边的调参经验直接搬到另一边，多半会调坏。
+llama.cpp 会为各推测实现打印候选生成、接受数量和耗时统计；`ngram-mod` 的耗时统计分别覆盖新 prompt 开始处理、生成候选和处理接受结果等阶段。若候选生成和处理耗时已经抵消了目标模型节省的时间，接受率再高也未必带来端到端提速。
 
-llama.cpp 启动后会打印每个推测实现的统计：生成了多少草稿、被接受了多少 Token、建表 / 生成 / 累计各花了多久。这几组数比只看接受率更能说明问题——建表和生成占大头，就说明检索本身的开销太大，该收手了。
+## 怎样判断这项改动是否值得
 
-## 怎么判断它有没有用
+用同一个目标模型、同一批提示词、相同采样参数和硬件，对比普通解码与启用 N-gram 后的结果。至少观察 Token 间延迟、生成吞吐、平均接受长度和草稿接受率；按代码、工具调用、普通文本等任务类型分别统计，避免某一类高重复任务掩盖其他负载的结果。
 
-不要只截一张“开了之后快了两倍”的图。用同一套口径做对照，才是能复现的结论。
+如果候选大多被拒绝，先检查上下文是否存在可复用片段，以及查找长度、候选长度是否适合当前任务。若平均接受长度上升而端到端延迟没有下降，应检查检索和验证开销，并确认瓶颈确实在逐 Token 解码。完整的对照方法见[推测解码性能调优篇](/posts/2026/12/speculative-decoding-performance-tuning/)。
 
-**对照方案**（同一个模型、同一批 Prompt，温度、top_p 这些采样参数一律不动）：
+N-gram 用历史检索代替[独立草稿模型](/posts/2026/12/draft-model-speculative-decoding/)来提出候选；哪种方法在具体任务里能提供更多可接受的候选，需要实测。[Suffix Decoding](/posts/2026/12/suffix-decoding/) 还可以利用已完成请求的回答；目标模型若支持原生预测模块，也可以对照 [MTP](/posts/2026/12/mtp-speculative-decoding/) 方案。
 
-| 方案 | 目的 |
-| --- | --- |
-| 普通解码 | 建立基线 |
-| N-gram | 测无模型推测的收益 |
-| 草稿模型 | 看多花一个小模型值不值 |
-| MTP（模型原生支持时） | 对比同样零人工成本的路线 |
-
-**要记的指标**：Token 间延迟、每秒生成 Token 数、平均接受长度、草稿接受率、显存占用，以及按任务类型分开统计的实际提速。
-
-**至少跑三类 Prompt**：代码补全或改写、Agent 工具调用、普通开放文本。前两类是它的主场，第三类是它最可能白忙的地方——三类都测，才知道收益边界在哪。
-
-**判断顺序**：
-
-1. 基线先跑稳，同一批 Prompt 至少重复几次，取中位数，别拿单次结果对比。
-2. 开 N-gram，看接受长度有没有明显上去。上不去，说明上下文里本来就没多少可抄的，不用再调参。
-3. Token 间延迟降了、每秒 Token 数没掉、显存几乎不变，三条同时满足才算真的值得开。
-4. 还想再快，再考虑草稿模型或 MTP：llama.cpp 的文档写明，无草稿方案可以和草稿模型方案叠加使用，一份请求里没用上的模式还有机会被另一套机制接住。
-
-> 接受长度 2 和 4 的差别看起来不大，落到提速上可能差出一大截。接受长度不等于倍数，这一条上一篇已经算过。
-
-## 没有草稿模型，不代表不能推测
-
-> 推测解码不一定要有第二个模型。模型已经说过的话，本身就是一份现成的草稿。
-
-它不是提速最猛的方法，收益大小完全取决于任务里有多少重复；但它的成本也几乎为零——不用训练、不用额外权重、不用维护跨请求的语义结构，打开一个参数就能试。对本地 LLM 和个人 Agent 来说，这是最没有心理负担的第一步。
-
-参考：[Prompt Lookup Decoding](https://github.com/apoorvumang/prompt-lookup-decoding)、[vLLM N-Gram Speculation](https://docs.vllm.ai/en/stable/features/speculative_decoding/n_gram/)、[vLLM Speculative Decoding](https://docs.vllm.ai/en/stable/features/speculative_decoding/)、[llama.cpp Speculative Decoding](https://github.com/ggml-org/llama.cpp/blob/master/docs/speculative.md)、[llama.cpp server 选项](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md)、[PR #19164（ngram-mod）](https://github.com/ggml-org/llama.cpp/pull/19164)、[SuffixDecoding](https://arxiv.org/abs/2411.04975)。
+参考：[vLLM N-Gram Speculation](https://docs.vllm.ai/en/stable/features/speculative_decoding/n_gram/)、[vLLM Speculative Decoding](https://docs.vllm.ai/en/stable/features/speculative_decoding/)、[llama.cpp Speculative Decoding](https://github.com/ggml-org/llama.cpp/blob/master/docs/speculative.md)、[Prompt Lookup Decoding](https://github.com/apoorvumang/prompt-lookup-decoding)。
 
 ---
 

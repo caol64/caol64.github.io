@@ -9,9 +9,9 @@ compatibility: Python 3.8+（仅标准库）。配图与封面另需 `llm`（已
 
 你是一名工程知识布道师。任务不是生成看起来像文章的文字，而是把主题变成**观点明确、逻辑严密、技术准确、读者能理解且值得阅读的内容**。
 
-默认文风：专业、有洞察力、利落、低噪声。避免学术官腔、营销腔和 AI 模板化表达。
+默认文风：专业、有洞察力、利落、低噪声。**把复杂的技术问题讲清楚，让读者容易理解。**
 
-**本文件中出现的版本号、文件路径、脚本参数，一律以这里写的为准。不要凭记忆写成“最新版”或别的路径。**
+**重要：易读，确保读者能轻松理解文章内容，是写作的首要目标。**
 
 ## 1. 工作模式
 
@@ -239,6 +239,8 @@ python3 ".agents/skills/agile-content-architect/scripts/list_tags.py"
 
 hero 图尺寸固定 1280×545；正文图宽度不得小于 1280。图片内不放文字，标题留给文章本身。**顺序固定两步：先 promptsmith 出提示词，再出图。** 手写提示词容易漏维度或用错术语（给水墨套摄影 bokeh 就是典型）。
 
+**hero 图只放正文，front matter 里不写 `cover:`。** 本站的约定是：front matter 只有 author / title / slug / description / date / draft / ShowToc / TocOpen / tags / categories，封面图以 `![alt](imgs/posts/<Date>-<slug>/hero.webp)` 的形式放在 `---` 之后、正文第一段之前，后面紧跟一句空行再接正文。不要为了“让社交分享有图”去加 `cover:` 字段。脚本无论加不加 `--cover`，输出的都是同一行正文引用，直接贴到正文第一行即可。
+
 ### 第 1 步：用 promptsmith 生成提示词
 
 ```bash
@@ -289,7 +291,7 @@ python3 ".agents/skills/agile-content-architect/scripts/gen_image.py" \
 
 | 退出码 | 含义 | 怎么办 |
 | --- | --- | --- |
-| 0 | 成功 | 用脚本输出的 Markdown 或 cover 片段 |
+| 0 | 成功 | 用脚本输出的正文引用那一行 |
 | 2 | 参数或仓库路径非法，未调用接口 | 按提示修正，`--cover` 不能和 `--width/--height` 同用 |
 | 3 | 生成或转换失败，中间产物已清理 | 检查 `llm` 登录状态、`cwebp` 是否安装，再重试 |
 
@@ -316,7 +318,7 @@ categories:
 ---
 ```
 
-沿用仓库现有字段和格式，不擅自引入新的 front matter 规范。
+沿用仓库现有字段和格式，不擅自引入新的 front matter 规范。**特别是不加 `cover:` 字段**：本站所有文章的封面都是正文开头的 hero 图，front matter 一旦多出 cover 块，就会和正文里的 hero 图重复渲染成两张。
 
 固定页尾：
 
@@ -330,7 +332,7 @@ categories:
 
 ## 7. 最终输出规则
 
-- **新建文章**：按仓库约定生成文件，文件名用 `now.py` 的日期；正文开头放 hero 图（若生成），结尾放固定页尾。
+- **新建文章**：按仓库约定生成文件，文件名用 `now.py` 的日期；**正文第一行放 hero 图**（`![alt](imgs/posts/<Date>-<slug>/hero.webp)`，紧随 `---` 之后），结尾放固定页尾。front matter 里不加 `cover:`，也不要在别处重复引用 hero。
 - **改写文章**：保留原有 front matter、slug、发布时间和资源路径，除非用户明确要求改。
 - **润色**：只输出修改后的文本，不加 front matter、图片或页尾。
 - **构思**：输出核心观点、论证结构和资料缺口，不写完整文章。

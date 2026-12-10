@@ -283,17 +283,12 @@ def main(argv=None) -> int:
     if kept_path:
         print(f"已保留原图: {kept_path.relative_to(root).as_posix()}")
 
+    alt = args.alt or ("封面" if args.cover else "")
     if args.cover:
-        alt = args.alt or "封面"
-        print("\nfront matter 片段:")
-        print("cover:")
-        print(f'  image: "{web_rel}"')
-        print(f'  alt: "{alt}"')
-        print("  hidden: false")
+        print("\n正文引用（放在 front matter 之后、正文第一段之前）:")
     else:
-        alt = args.alt or ""
         print("\n正文引用:")
-        print(f"![{alt}]({web_rel})")
+    print(f"![{alt}]({web_rel})")
     return 0
 
 
