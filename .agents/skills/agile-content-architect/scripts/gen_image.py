@@ -1,17 +1,15 @@
 #!/usr/bin/env python3
-"""生成文章配图：调用 llm img 出图，转成 WebP，并清理临时产物。
+"""对 aigc-toolkit 生成的图片做后处理：改名、转成 WebP 并落盘。
 
 用法:
-    python3 gen_image.py --slug my-post --date 2026-11-25 \\
-        --prompt "一只在太空里的猫" --name hero --width 1280 --height 720
-
-    # 封面图（固定 1280x545）
-    python3 gen_image.py --slug my-post --date 2026-11-25 \\
-        --prompt "..." --cover
+    python3 gen_image.py "<TMP>/hero_gen.png" --slug my-post --date 2026-11-25 \\
+        --name hero --alt "图片说明"
 
 图片固定落在 static/imgs/posts/<date>-<slug>/<name>.webp，不接受自定义目录。
+<TMP> 指系统临时目录（可用 tempfile.gettempdir() 获取）。
+提示词撰写、生图调用由 Agent 按 aigc-toolkit 技能完成。
 
-退出码: 0 成功 / 2 参数或路径非法（未调用 API）/ 3 生成或转换失败（已清理中间产物）。
+退出码: 0 成功 / 2 参数或路径非法 / 3 转换失败（目标文件未写入）。
 """
 from __future__ import annotations
 
@@ -26,13 +24,7 @@ import tempfile
 from pathlib import Path
 from typing import NoReturn
 
-DEFAULT_MODEL = "Qwen/Qwen-Image-2.1-Turbo"
-DEFAULT_PROVIDER = "modelscope"
 DEFAULT_QUALITY = 82
-DEFAULT_TIMEOUT = 180
-
-BODY_MIN_WIDTH = 1280
-COVER_SIZE = (1280, 545)
 
 SLUG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -119,25 +111,17 @@ def image_size(path: Path) -> tuple[int, int] | None:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="gen_image.py",
-        description="为文章生成配图（调用 llm img），并转换为 WebP。",
+        description="对已生成的图片做后处理（改名、转 WebP），写入文章图片目录。",
     )
+    parser.add_argument("source", help="待后处理的图片文件（PNG / JPEG / WebP）")
     parser.add_argument("--slug", required=True, help="文章 slug，如 my-post")
     parser.add_argument("--date", required=True, help="文章日期 YYYY-MM-DD，取自 now.py 的 Date")
-    prompt = parser.add_mutually_exclusive_group(required=True)
-    prompt.add_argument("--prompt", help="图片描述")
-    prompt.add_argument("-i", "--input", help="从文件读取图片描述")
     parser.add_argument("--name", default="hero", help="文件名主体，默认 hero（小写英文与连字符）")
-    parser.add_argument("--width", type=int, help="宽度像素，默认 1280；正文图不得小于 1280")
-    parser.add_argument("--height", type=int, help="高度像素，默认 720；封面模式请省略")
-    parser.add_argument("--cover", action="store_true", help="封面模式，固定 1280x545")
-    parser.add_argument("--model", default=DEFAULT_MODEL, help=f"生图模型，默认 {DEFAULT_MODEL}")
-    parser.add_argument("--provider", default=DEFAULT_PROVIDER, help=f"提供商，默认 {DEFAULT_PROVIDER}")
     parser.add_argument("--quality", type=int, default=DEFAULT_QUALITY, help=f"WebP 质量，默认 {DEFAULT_QUALITY}")
-    parser.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT, help=f"生图超时秒数，默认 {DEFAULT_TIMEOUT}")
-    parser.add_argument("--alt", help="图片 alt 文案（封面模式或正文引用）")
+    parser.add_argument("--alt", help="图片 alt 文案")
     parser.add_argument("--force", action="store_true", help="目标 WebP 已存在时覆盖")
     parser.add_argument("--keep-original", action="store_true", help="保留原始图片到目标目录，便于排查")
-    parser.add_argument("--dry-run", action="store_true", help="只打印将要执行的命令，不调用接口")
+    parser.add_argument("--dry-run", action="store_true", help="只打印将要执行的操作，不写文件")
     return parser
 
 
@@ -153,97 +137,39 @@ def main(argv=None) -> int:
         parser.error("--name 只能是小写英文、数字和连字符")
     if not 1 <= args.quality <= 100:
         parser.error("--quality 必须在 1-100 之间")
-    if args.timeout <= 0:
-        parser.error("--timeout 必须为正整数")
 
-    if args.cover:
-        if args.width is not None or args.height is not None:
-            parser.error("--cover 时尺寸固定为 1280x545，不要传 --width / --height")
-        width, height = COVER_SIZE
-    else:
-        width = args.width if args.width is not None else BODY_MIN_WIDTH
-        height = args.height if args.height is not None else 720
-        if width < BODY_MIN_WIDTH:
-            parser.error(f"正文配图宽度不得小于 {BODY_MIN_WIDTH}px")
-        if height <= 0:
-            parser.error("--height 必须为正整数")
-
-    prompt = args.prompt
-    if args.input:
-        prompt_path = Path(args.input)
-        if not prompt_path.is_file():
-            parser.error(f"提示词文件不存在: {args.input}")
-        prompt = prompt_path.read_text(encoding="utf-8").strip()
-    if not prompt:
-        parser.error("图片描述不能为空")
+    source = Path(args.source)
+    if not source.is_file():
+        parser.error(f"源图片不存在: {source}")
+    if source.suffix.lower() not in IMAGE_SUFFIXES:
+        parser.error(f"源图片格式不支持: {source.suffix or '（无扩展名）'}（支持 PNG / JPEG / WebP）")
+    actual = image_size(source)
+    if actual is None:
+        die(2, f"无法识别图片格式: {source}")
 
     root = repo_root()
     image_dir = root / "static/imgs/posts" / f"{args.date}-{args.slug}"
     target = image_dir / f"{args.name}.webp"
 
+    if source.resolve() == target.resolve():
+        parser.error(f"源图片与目标文件相同，无法原地后处理: {source}")
     if target.exists() and not args.force:
         parser.error(f"目标文件已存在: {target.relative_to(root)}（确认覆盖请加 --force）")
 
     if args.dry_run:
-        print(f"提示词: {prompt}")
+        print(f"源图片: {source} ({actual[0]}x{actual[1]})")
         print(f"输出目录: {image_dir.relative_to(root)}")
         print(f"最终文件: {target.relative_to(root)}")
-        print(f"尺寸: {width}x{height}")
-        print(
-            f"llm img {prompt!r} -m {args.model} -p {args.provider} "
-            f"--size {width}x{height} -o <tmp>/{args.name}.png"
-        )
-        print(f"cwebp -quiet -q {args.quality} <tmp_source> -o <tmp>/{args.name}.webp")
+        print(f"cwebp -quiet -q {args.quality} {source} -o <tmp>/{args.name}.webp")
         return 0
 
-    if shutil.which("llm") is None:
-        die(3, "找不到 llm 命令，请先安装并配置")
     if shutil.which("cwebp") is None:
         die(3, "找不到 cwebp 命令，请先安装 webp 工具链")
 
     with tempfile.TemporaryDirectory(prefix="gen_image_") as tmp:
-        tmp_dir = Path(tmp)
-        expected = tmp_dir / f"{args.name}.png"
-        tmp_webp = tmp_dir / f"{args.name}.webp"
+        tmp_webp = Path(tmp) / f"{args.name}.webp"
 
-        # 1. 在临时目录调用 llm img 出图
-        cmd = [
-            "llm", "img", prompt,
-            "-m", args.model,
-            "-p", args.provider,
-            "--size", f"{width}x{height}",
-            "-o", str(expected),
-        ]
-        try:
-            result = subprocess.run(cmd, capture_output=True, text=True, timeout=args.timeout)
-        except subprocess.TimeoutExpired:
-            die(3, f"llm img 生成超时（超过 {args.timeout} 秒）")
-        except OSError as exc:
-            die(3, f"调用 llm 失败: {exc}")
-
-        if result.returncode != 0:
-            die(3, f"llm img 生成失败（退出码 {result.returncode}）\n{(result.stderr or result.stdout).strip()}")
-
-        # 2. 定位生成的原始图片（只会在干净的临时目录中查找）
-        if expected.is_file():
-            source = expected
-        else:
-            candidates = [
-                p for p in tmp_dir.rglob("*")
-                if p.is_file() and p.suffix.lower() in IMAGE_SUFFIXES
-            ]
-            if not candidates:
-                die(3, f"未找到生成后的图片文件\n{(result.stdout or '').strip()}")
-            source = max(candidates, key=lambda p: p.stat().st_mtime)
-
-        # 3. 校验真实尺寸
-        actual = image_size(source)
-        if actual is None:
-            die(3, f"无法识别图片格式: {source.name}")
-        if actual != (width, height):
-            die(3, f"模型返回尺寸为 {actual[0]}x{actual[1]}，与要求的 {width}x{height} 不一致")
-
-        # 4. 如需保留原图，先落盘到目标目录（避免后续转换失败白费生成额度）
+        # 1. 如需保留原图，先落盘到目标目录（避免后续转换失败白费生成额度）
         kept_path = None
         if args.keep_original:
             image_dir.mkdir(parents=True, exist_ok=True)
@@ -252,7 +178,7 @@ def main(argv=None) -> int:
             kept_path = image_dir / orig_name
             shutil.copy2(source, kept_path)
 
-        # 5. 在临时目录转 WebP
+        # 2. 在临时目录转 WebP
         try:
             convert = subprocess.run(
                 ["cwebp", "-quiet", "-q", str(args.quality), str(source), "-o", str(tmp_webp)],
@@ -268,26 +194,23 @@ def main(argv=None) -> int:
             if kept_path:
                 detail += f"\n原始图片已保留在: {kept_path.relative_to(root)}"
             else:
-                detail += "\n（临时产物已自动清理；如需保留原图排查，请加 --keep-original）"
+                detail += "\n（目标文件未写入；如需保留原图排查，请加 --keep-original）"
             die(3, f"cwebp 转换失败（退出码 {convert.returncode}）\n{detail}")
 
-        # 6. 全部成功后再写入目标位置
+        # 3. 全部成功后再写入目标位置
         image_dir.mkdir(parents=True, exist_ok=True)
         shutil.move(str(tmp_webp), str(target))
 
-    # 7. 输出结果
+    # 4. 输出结果
     rel_target = target.relative_to(root).as_posix()
     web_rel = rel_target[len("static/"):]
     size_kb = target.stat().st_size / 1024
-    print(f"已生成: {rel_target} ({width}x{height}, {size_kb:.1f} KB)")
+    print(f"已生成: {rel_target} ({actual[0]}x{actual[1]}, {size_kb:.1f} KB)")
     if kept_path:
         print(f"已保留原图: {kept_path.relative_to(root).as_posix()}")
 
-    alt = args.alt or ("封面" if args.cover else "")
-    if args.cover:
-        print("\n正文引用（放在 front matter 之后、正文第一段之前）:")
-    else:
-        print("\n正文引用:")
+    alt = args.alt or ""
+    print("\n正文引用:")
     print(f"![{alt}]({web_rel})")
     return 0
 

@@ -17,6 +17,7 @@
 
 - 优先保持现有目录结构、文章格式和 Hugo 配置风格。
 - 文章内容以 Markdown 为主，沿用现有的 YAML front matter 字段和命名方式。
+- Markdown 文件中不要编写 Hugo 模板语法或 shortcode；站内文章链接直接使用不带域名的路径（如 `/posts/...`）。
 - 不要修改 `themes/PaperMod/` 中的通用主题代码来解决仅适用于本站的问题；优先使用 `layouts/`、`assets/` 或站点配置覆盖。
 - 不要把 `.venv/`、`public/`、`.hugo_build.lock` 或本地工具生成的临时文件加入版本控制。
 - 保留与文章对应的图片、音频等资源路径；新增文章资源优先放在 `static/imgs/` 或文章现有的资源目录中。
@@ -101,13 +102,12 @@ GitHub Actions 使用 Hugo `0.125.7` 执行 `hugo --minify`，本地遇到版本
 先构建干净的静态产物，再审计该目录；不要审计或修改旧的 `public/` 输出：
 
 ```bash
-PY=~/.local/share/dsh-python/bin/python
 DEST="$(mktemp -d /tmp/seo-geo-build.XXXXXX)"
 hugo --minify --destination "$DEST"
-$PY .agents/skills/seo-geo-audit/scripts/geo_audit.py build \
+python3 .agents/skills/seo-geo-audit/scripts/geo_audit.py build \
   "$DEST" --base-url https://babyno.top/ --max-pages 500 \
   --exclude '/zh,*/page/1' -o /tmp/seo-geo-report.json
-$PY .agents/skills/seo-geo-audit/scripts/geo_audit.py llms static/llms.txt
+python3 .agents/skills/seo-geo-audit/scripts/geo_audit.py llms static/llms.txt
 ```
 
 - 排除项对应当前 Hugo 输出中的重定向别名；若路由或别名变化，先检查生成的 HTML，确认哪些是重定向页后再调整排除规则。`--max-pages 500` 用于避免审计工具默认的 200 页上限截断当前站点。

@@ -17,7 +17,7 @@ categories:
 
 ![EAGLE：利用目标模型隐藏特征生成候选](imgs/posts/2026-12-10-eagle-speculative-decoding/hero.webp)
 
-[Draft Model]({{< ref "/posts/2026/2026-12-08-draft-model-speculative-decoding.md" >}})让小模型独立猜 Token，再请大模型验证。EAGLE 走得更近一步：草稿器会读取目标模型已经算出的内部特征，再据此提出候选。
+[Draft Model](/posts/2026/2026-12-08-draft-model-speculative-decoding.md)让小模型独立猜 Token，再请大模型验证。EAGLE 走得更近一步：草稿器会读取目标模型已经算出的内部特征，再据此提出候选。
 
 这里的“特征”不是模型能读懂的一段文字，而是 Transformer 中间层里的一组数字。EAGLE-1 和 EAGLE-2 在特征空间里预测未来；EAGLE-3 则改为直接预测 Token。它们共享“借用目标模型内部信息”的思路，但不能混成同一种预测机制。
 
@@ -29,7 +29,7 @@ Transformer 的每一层都会把输入变成一组隐藏状态。EAGLE-1 使用
 
 EAGLE 的处理方法是把 Token 序列提前一个时间步作为输入。草稿器既读取目标模型提供的特征，也看到已经确定的 Token，于是能按实际 Token 条件预测下一步特征。候选仍交给目标模型验证，因而推测解码的正确性来自验证过程，而不是草稿器每次都猜中。
 
-这一步与[系列第一篇]({{< ref "/posts/2026/2026-11-25-speculative-decoding-llm-inference-acceleration.md" >}})讲的通用验证规则相同；EAGLE 改变的是草稿怎么产生，不是目标模型负责最终判断这一点。
+这一步与[系列第一篇](/posts/2026/2026-11-25-speculative-decoding-llm-inference-acceleration.md)讲的通用验证规则相同；EAGLE 改变的是草稿怎么产生，不是目标模型负责最终判断这一点。
 
 ```mermaid
 %%{init: {"theme":"base","wrap":true,"themeVariables":{"fontSize":"14px","textColor":"#334155","primaryColor":"#eff6ff","primaryBorderColor":"#3b82f6","primaryTextColor":"#1e3a8a","lineColor":"#94a3b8"}}}%%
@@ -65,7 +65,7 @@ EAGLE-3 不再沿用 EAGLE-1/2 的特征预测目标。论文发现，要求草�
 
 ## 它和 MTP、Draft Model 的关系
 
-[MTP]({{< ref "/posts/2026/2026-12-10-mtp-speculative-decoding.md" >}})使用目标模型自身训练好的多 Token 预测模块；EAGLE 使用一个专用草稿网络读取目标模型特征；Draft Model 则通常是独立的小语言模型，只根据 Token 上下文生成候选。
+[MTP](/posts/2026/2026-12-10-mtp-speculative-decoding.md)使用目标模型自身训练好的多 Token 预测模块；EAGLE 使用一个专用草稿网络读取目标模型特征；Draft Model 则通常是独立的小语言模型，只根据 Token 上下文生成候选。
 
 EAGLE 因此比普通 Draft Model 更依赖目标模型的内部结构：草稿网络需要知道从哪些层读取特征，特征维度、Tokenizer、模型检查点也要匹配。它通常需要专门训练或下载配套权重，不是把任意小模型接到大模型后面就能得到 EAGLE。
 
@@ -90,7 +90,7 @@ SGLang 文档也分别列出 EAGLE-2 和 EAGLE-3 的配置入口，例如 `--spe
 
 EAGLE 的潜在优势来自两处：草稿器能利用目标模型已经产生的特征，减少独立小模型重复计算；动态树或更好的特征利用也可能增加每轮接受的 Token 数。但这不代表草稿生成没有成本。特征读取与传输、专用网络计算、树结构验证和显存占用，都会进入真实耗时。
 
-低并发、目标模型受显存带宽限制时，额外计算可能比较容易被并行验证抵消；高并发时，草稿计算可能与目标模型争用 GPU。应把 EAGLE 与普通解码、Draft Model、[MTP]({{< ref "/posts/2026/2026-12-10-mtp-speculative-decoding.md" >}})放在同一套 Prompt 和并发条件下比较，而不是只比较论文中的加速数字。指标与测试方法见[系列性能调优篇]({{< ref "/posts/2026/2026-12-10-speculative-decoding-performance-tuning.md" >}})。
+低并发、目标模型受显存带宽限制时，额外计算可能比较容易被并行验证抵消；高并发时，草稿计算可能与目标模型争用 GPU。应把 EAGLE 与普通解码、Draft Model、[MTP](/posts/2026/2026-12-10-mtp-speculative-decoding.md)放在同一套 Prompt 和并发条件下比较，而不是只比较论文中的加速数字。指标与测试方法见[系列性能调优篇](/posts/2026/2026-12-10-speculative-decoding-performance-tuning.md)。
 
 > EAGLE 的价值不在于“用了隐藏状态就一定更快”，而在于目标模型特征能否让草稿器以足够低的代价，提出更多可接受的候选。
 

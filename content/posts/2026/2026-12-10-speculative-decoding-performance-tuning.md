@@ -30,7 +30,7 @@ categories:
 
 若草稿模型很轻、目标模型验证一遍能接受多个 Token，解码轮数就可能减少。若草稿模型太慢、候选经常被拒，或者验证阶段额外计算太多，接受率即使不错，总耗时也可能更高。
 
-这也是为什么[Draft Model]({{< ref "/posts/2026/2026-12-08-draft-model-speculative-decoding.md" >}})、[MTP]({{< ref "/posts/2026/2026-12-10-mtp-speculative-decoding.md" >}})和[EAGLE]({{< ref "/posts/2026/2026-12-10-eagle-speculative-decoding.md" >}})不能只比接受率：它们的草稿生成方式和额外资源占用不同。[N-gram]({{< ref "/posts/2026/2026-12-07-ngram-speculative-decoding.md" >}})不需要加载草稿模型，但匹配开销和可复用模式取决于输入；[Suffix Decoding]({{< ref "/posts/2026/2026-12-08-suffix-decoding.md" >}})能利用已完成请求的回答，效果也会随历史内容变化。
+这也是为什么[Draft Model](/posts/2026/2026-12-08-draft-model-speculative-decoding.md)、[MTP](/posts/2026/2026-12-10-mtp-speculative-decoding.md)和[EAGLE](/posts/2026/2026-12-10-eagle-speculative-decoding.md)不能只比接受率：它们的草稿生成方式和额外资源占用不同。[N-gram](/posts/2026/2026-12-07-ngram-speculative-decoding.md)不需要加载草稿模型，但匹配开销和可复用模式取决于输入；[Suffix Decoding](/posts/2026/2026-12-08-suffix-decoding.md)能利用已完成请求的回答，效果也会随历史内容变化。
 
 ## 并发会改变最合适的配置
 
@@ -46,7 +46,7 @@ vLLM 文档因此把推测解码定位在中低 QPS、受显存带宽影响的�
 | MTP | 目标模型的原生预测模块 | 模型和引擎明确支持 | 模型家族、推理版本、预测深度 |
 | EAGLE | 专用草稿器与目标模型特征 | 能取得匹配的草稿检查点 | 特征兼容、草稿成本、树结构 |
 
-这些是测试起点，不是固定排名。方法细节分别见[N-gram 篇]({{< ref "/posts/2026/2026-12-07-ngram-speculative-decoding.md" >}})、[Suffix Decoding 篇]({{< ref "/posts/2026/2026-12-08-suffix-decoding.md" >}})、[MTP 篇]({{< ref "/posts/2026/2026-12-10-mtp-speculative-decoding.md" >}})和[EAGLE 篇]({{< ref "/posts/2026/2026-12-10-eagle-speculative-decoding.md" >}})。
+这些是测试起点，不是固定排名。方法细节分别见[N-gram 篇](/posts/2026/2026-12-07-ngram-speculative-decoding.md)、[Suffix Decoding 篇](/posts/2026/2026-12-08-suffix-decoding.md)、[MTP 篇](/posts/2026/2026-12-10-mtp-speculative-decoding.md)和[EAGLE 篇](/posts/2026/2026-12-10-eagle-speculative-decoding.md)。
 
 ### 再按工作负载和设备筛选
 

@@ -107,10 +107,6 @@ This is pre text
 ```
 
 
-<!-- #### Gist
-
-{{< gist spf13 7896402 >}} -->
-
 ## List Types
 
 #### Ordered List

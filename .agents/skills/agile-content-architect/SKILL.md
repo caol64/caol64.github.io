@@ -2,7 +2,7 @@
 name: agile-content-architect
 description: 面向技术博客与深度内容创作的写作架构师。当用户要求写文章、写博客、改写、润色、扩写或优化文章时触发。负责选题分析、资料核验、论证架构、风格复刻、正文写作与发布规范检查。
 version: 1.3.0
-compatibility: Python 3.8+（仅标准库）。配图与封面另需 `llm`（已配置图像 provider）、`cwebp`、`mmdc`（可选）以及 `promptsmith` skill；纯写作流程无外部依赖。
+compatibility: Python 3.8+（仅标准库）。配图与封面需 `aigc-toolkit` 技能（依赖见该技能）与 `cwebp`；`mmdc` 可选；纯写作流程无外部依赖。
 ---
 
 # 敏捷内容架构师
@@ -81,15 +81,13 @@ compatibility: Python 3.8+（仅标准库）。配图与封面另需 `llm`（已
 
 | 要表达的内容 | 用什么 | 文档 |
 | --- | --- | --- |
-| 步骤、分支、调用顺序、状态变化、实体关系 | Mermaid | `.agents/skills/image-toolkit/mermaid-diagrams/SKILL.md` |
-| 光谱、程度对比、此消彼长、带标注的示意曲线、需要精确控制版式 | svgkit | `.agents/skills/image-toolkit/svg-concept-diagrams/SKILL.md` |
-| 照片、插画、hero 图 | gen_image.py | 见第 5 节 |
-
-动手前**先读对应子 skill 的 SKILL.md**，不要凭印象写坐标或语法。
+| 步骤、分支、调用顺序、状态变化、实体关系 | Mermaid | `.agents/skills/diagram-toolkit/SKILL.md` |
+| 光谱、程度对比、此消彼长、带标注的示意曲线、需要精确控制版式 | svgkit | `.agents/skills/diagram-toolkit/SKILL.md` |
+| 照片、插画、hero 图 | aigc-toolkit 生图 + gen_image.py 后处理 | 见第 5 节 |
 
 **落盘与校验：**
 
-- SVG 存到 `static/imgs/posts/<Date>-<slug>/`，kebab-case 命名，正文引用 `imgs/posts/<Date>-<slug>/xxx.svg`，与 hero 图同目录。生成脚本放 `/tmp`，只把成品放进仓库。
+- SVG 存到 `static/imgs/posts/<Date>-<slug>/`，kebab-case 命名，正文引用 `imgs/posts/<Date>-<slug>/xxx.svg`，与 hero 图同目录。生成脚本放 `<TMP>`，只把成品放进仓库。
 - Mermaid 直接写正文的 ```` ```mermaid ```` 代码块，博客已支持渲染（见 `layouts/_default/_markup/render-codeblock-mermaid.html`）。写完用 `mermaid-diagrams/scripts/mmd_lint.py` 查语法。
 - 公众号、知乎不渲染 Mermaid 和外部 SVG，要分发过去时再用 `mermaid-diagrams/scripts/render-diagram.js` 导出图片。
 
@@ -98,7 +96,7 @@ compatibility: Python 3.8+（仅标准库）。配图与封面另需 `llm`（已
 - 文字有没有撑出方框、压到相邻元素；
 - 整组元素在画布上是否居中，左右留白是否对称；
 - 连线有没有穿过卡片；
-- 中文字体有没有丢（方框说明 `font_dirs` 没指到 `image-toolkit/fonts/`），深色背景下文字是否还看得清。
+- 中文字体有没有丢，深色背景下文字是否还看得清。
 
 **不要为了配图而配图**：一句话能说清、代码块或表格能表达的，不画图。一张图只讲一件事，图下紧跟一句结论。
 
@@ -235,70 +233,44 @@ python3 ".agents/skills/agile-content-architect/scripts/list_tags.py"
 
 ## 5. hero 图与正文配图生成
 
-正文配图和 hero 图都由本节流程生成；区别只在 `--cover`。**所有命令都在博客仓库根目录执行**——`gen_image.py` 靠根目录的 `hugo.yml` 定位仓库，在别处执行会以退出码 2 失败。
+正文配图和 hero 图分两步生成：先用 aigc-toolkit 技能写提示词并生图，再用 `gen_image.py` 做后处理。**所有命令都在博客仓库根目录执行**——`gen_image.py` 靠根目录的 `hugo.yml` 定位仓库，在别处执行会以退出码 2 失败。下文 `<TMP>` 指系统临时目录，可用 `python3 -c "import tempfile; print(tempfile.gettempdir())"` 获取（也可直接写成当前平台的环境变量，如 `$TMPDIR` / `%TEMP%`）。
 
-hero 图尺寸固定 1280×545；正文图宽度不得小于 1280。图片内不放文字，标题留给文章本身。**顺序固定两步：先 promptsmith 出提示词，再出图。** 手写提示词容易漏维度或用错术语（给水墨套摄影 bokeh 就是典型）。
+hero 图尺寸固定 1280×545；正文图宽度不得小于 1280。图片内不放文字，标题留给文章本身。
 
-**hero 图只放正文，front matter 里不写 `cover:`。** 本站的约定是：front matter 只有 author / title / slug / description / date / draft / ShowToc / TocOpen / tags / categories，封面图以 `![alt](imgs/posts/<Date>-<slug>/hero.webp)` 的形式放在 `---` 之后、正文第一段之前，后面紧跟一句空行再接正文。不要为了“让社交分享有图”去加 `cover:` 字段。脚本无论加不加 `--cover`，输出的都是同一行正文引用，直接贴到正文第一行即可。
+**hero 图只放正文，front matter 里不写 `cover:`。** 本站的约定是：front matter 只有 author / title / slug / description / date / draft / ShowToc / TocOpen / tags / categories，封面图以 `![alt](imgs/posts/<Date>-<slug>/hero.webp)` 的形式放在 `---` 之后、正文第一段之前，后面紧跟一句空行再接正文。不要为了“让社交分享有图”去加 `cover:` 字段。后处理脚本输出的正文引用直接贴到正文第一行即可。
 
-### 第 1 步：用 promptsmith 生成提示词
+### 第 1 步：用 aigc-toolkit 技能生图
 
-```bash
-python3 ".agents/skills/aigc-toolkit/promptsmith/scripts/promptsmith.py" list                       # 13 个主题及字段顺序
-python3 ".agents/skills/aigc-toolkit/promptsmith/scripts/promptsmith.py" detect "发光的服务器塔，冷蓝光"   # 建议主题
-python3 ".agents/skills/aigc-toolkit/promptsmith/scripts/promptsmith.py" show tech_ai                # 该主题字段与术语库
-```
-
-按 `show` 给出的字段顺序写一份 JSON，然后 compose：
-
-```json
-{
-  "theme": "tech_ai",
-  "slots": {
-    "core_subject": "a translucent server tower",
-    "structure_material_glow": "glowing nanowire lattice, frosted glass panels",
-    "spatial_environment": "dark data center",
-    "fx_elements": "streaming fiber-optic light trails",
-    "lighting": "cool blue rim light, cyan ambient glow",
-    "render_style": "octane render, cinematic depth of field"
-  }
-}
-```
+先读 `.agents/skills/aigc-toolkit/SKILL.md` 和 `references/image-gen.md`，按其中的提示词规范撰写或润色提示词（包括是否允许改写、画幅留白、风格与材质要求），再把最终提示词放到临时文件或直接传参，调用该技能的生图脚本把图片生成到 `<TMP>`：
 
 ```bash
-python3 ".agents/skills/aigc-toolkit/promptsmith/scripts/promptsmith.py" compose cover.json -o /tmp/cover_prompt.txt
+python3 ".agents/skills/aigc-toolkit/scripts/gen-image.py" \
+  -i "<TMP>/cover_prompt.txt" --preset cover -o "<TMP>/hero_gen.png"
 ```
 
-注意事项：
+正文配图把 `--preset cover` 换成 `--size 1280x720` 等（宽度 ≥ 1280）。按 aigc-toolkit 技能的要求先加 `--dry-run` 检查，正式生成后打开图片检查尺寸与画面。生成阶段输出放 `<TMP>`，不直接写入仓库；尺寸由 aigc-toolkit 的生图脚本校验。
 
-- 字段名写错，`compose` 会打印“错误：主题不认识这些字段”并列出可用字段——**但它退出码仍是 0**，必须看输出文字判断，不能只看返回码。少填字段不报错，只是提示词会变素。
-- compose 会顺带输出该主题的默认负面提示词，需要时可以 `--negative-out` 另存。
-- 主题建议：技术/产品 `tech_ai` 或 `product`；抽象构成 `abstract_geometric`；人物 `portrait`；国风 `chinese_aesthetic`。`infographic` 主题不存在，hero 图不要指望它——文生图无法保证结构图的逻辑正确。
-- promptsmith 输出英文提示词（贴合模型训练分布）；文章标题和 alt 仍用中文。
-- 对出图不满意时，改 JSON 的 `slots` 重新 compose，不要手改提示词文件，否则会丢掉该主题的顺序约束。
-
-### 第 2 步：出图
+### 第 2 步：用 gen_image.py 后处理
 
 ```bash
 python3 ".agents/skills/agile-content-architect/scripts/gen_image.py" \
-  --slug <slug> --date <Date> -i /tmp/cover_prompt.txt \
-  --cover --alt "<图片说明>"
+  "<TMP>/hero_gen.png" --slug <slug> --date <Date> --name hero \
+  --alt "<图片说明>"
 ```
 
-正文配图去掉 `--cover`，用 `--width/--height` 指定尺寸（宽度 ≥ 1280）。`-i` 与 `--prompt` 互斥。先加 `--dry-run` 确认路径、尺寸和提示词，再正式出图。
+`gen_image.py` 只负责后处理：校验源图片、改名为 `static/imgs/posts/<Date>-<slug>/<name>.webp`、转成 WebP、按需保留原图（`--keep-original`）并输出正文引用。可先加 `--dry-run` 确认目标路径；它不接收提示词、尺寸、模型等生图参数。
 
 失败处理：
 
 | 退出码 | 含义 | 怎么办 |
 | --- | --- | --- |
 | 0 | 成功 | 用脚本输出的正文引用那一行 |
-| 2 | 参数或仓库路径非法，未调用接口 | 按提示修正，`--cover` 不能和 `--width/--height` 同用 |
-| 3 | 生成或转换失败，中间产物已清理 | 检查 `llm` 登录状态、`cwebp` 是否安装，再重试 |
+| 2 | 参数、源图片或仓库路径非法 | 按提示修正；目标已存在时确认覆盖再加 `--force` |
+| 3 | `cwebp` 缺失或转换失败，目标文件未写入 | 检查 `cwebp` 是否安装、源图片是否可读，再重试 |
 
+- 生图失败按 aigc-toolkit 技能的说明处理（provider 凭据、模型返回尺寸不符等），不要改用其他图片来源，也不要把图片写到别的目录。
 - 目标文件已存在时脚本拒绝覆盖，确认要重做再加 `--force`。
-- 不得改用其他图片来源，也不得把图片写到别的目录。
-- 脚本会校验真实像素、转 WebP 并删除原图，目录里只留最终 WebP。
-- 失败重试时，先看 `llm` 本身的报错再改参数，不要盲目加 `--force`。
+- 后处理脚本不会删除 `<TMP>` 里的源图片；需要把原图保留到目标目录时加 `--keep-original`，目录默认只留最终 WebP。
 
 ## 6. Front matter 与文章尾部
 
