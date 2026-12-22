@@ -9,7 +9,7 @@ ShowToc: true
 TocOpen: true
 tags:
   - 快捷指令
-  - Shortcuts
+  - Apple Shortcuts
 categories:
   - 效率工具
 ---

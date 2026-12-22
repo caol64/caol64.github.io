@@ -11,7 +11,6 @@ tags:
   - 推测解码
   - Draft Model
   - LLM推理
-  - LLM
 categories:
   - AI入局
 ---
