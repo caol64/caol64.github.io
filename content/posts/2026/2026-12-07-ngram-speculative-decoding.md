@@ -9,9 +9,7 @@ ShowToc: true
 TocOpen: true
 tags:
   - 推测解码
-  - N-gram
   - LLM推理
-  - llama.cpp
 categories:
   - AI入局
 ---

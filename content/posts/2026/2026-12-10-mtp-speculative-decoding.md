@@ -10,7 +10,6 @@ TocOpen: true
 tags:
   - 推测解码
   - LLM推理
-  - MTP
 categories:
   - AI入局
 ---

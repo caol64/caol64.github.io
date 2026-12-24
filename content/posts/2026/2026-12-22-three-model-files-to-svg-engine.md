@@ -15,7 +15,7 @@ categories:
   - AI入局
 ---
 
-![三片带网格的玻璃板进入金属腔体，右端引出一条曲线并闭合成几何图形](imgs/posts/2026-12-22-three-model-files-to-svg-engine/hero.webp)
+![木桌上放着一台带黄铜齿轮、曲柄和滚轮的手摇木制印刷机式推理引擎，顶部木料斗里立着三本厚薄不同的模型册；滚轮右侧卷出一张羊皮纸，上面是干净的叶形矢量线稿](imgs/posts/2026-12-22-three-model-files-to-svg-engine/hero.webp)
 
 [上一篇](/posts/2026/12/unlimited-svg-quickstart/)把程序装好跑通了：`config.json`、`tokenizer.json` 和一个 6.7 GB 的权重文件放进同一个目录，一条命令，PNG 就变成了 SVG。
 

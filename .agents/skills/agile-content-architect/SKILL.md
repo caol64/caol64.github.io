@@ -237,11 +237,13 @@ python3 ".agents/skills/agile-content-architect/scripts/list_tags.py"
 
 hero 图尺寸固定 1280×545；正文图宽度不得小于 1280。图片内不放文字，标题留给文章本身。
 
+**统一美术规范**：hero 图与正文插图使用同一套画风、角色设定和「技术概念 → 日常器物」隐喻。写提示词前先读 [`references/hero-illustration-style.md`](references/hero-illustration-style.md)；其中规定了固定头尾、Agent / Runtime / LLM / Human 的固定造型与识别标记、配色和隐喻词典，以及常见错误。
+
 **hero 图只放正文，front matter 里不写 `cover:`。** 本站的约定是：front matter 只有 author / title / slug / description / date / draft / ShowToc / TocOpen / tags / categories，封面图以 `![alt](imgs/posts/<Date>-<slug>/hero.webp)` 的形式放在 `---` 之后、正文第一段之前，后面紧跟一句空行再接正文。不要为了“让社交分享有图”去加 `cover:` 字段。后处理脚本输出的正文引用直接贴到正文第一行即可。
 
 ### 第 1 步：用 aigc-toolkit 技能生图
 
-先读 `.agents/skills/aigc-toolkit/SKILL.md` 和 `references/image-gen.md`，按其中的提示词规范撰写或润色提示词（包括是否允许改写、画幅留白、风格与材质要求），再把最终提示词放到临时文件或直接传参，调用该技能的生图脚本把图片生成到 `<TMP>`：
+先读 `.agents/skills/aigc-toolkit/SKILL.md` 和 `references/image-gen.md`，以及本技能的 [`references/hero-illustration-style.md`](references/hero-illustration-style.md)，按其中的提示词规范和角色设定撰写或润色提示词（包括是否允许改写、画幅留白、风格与材质要求），再把最终提示词放到临时文件或直接传参，调用该技能的生图脚本把图片生成到 `<TMP>`：
 
 ```bash
 python3 ".agents/skills/aigc-toolkit/scripts/gen-image.py" \

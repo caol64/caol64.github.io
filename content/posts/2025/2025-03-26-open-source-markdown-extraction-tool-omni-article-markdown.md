@@ -9,7 +9,6 @@ ShowToc: true
 TocOpen: true
 tags:
   - 墨探
-  - CLI
 categories:
   - 我的项目
 ---

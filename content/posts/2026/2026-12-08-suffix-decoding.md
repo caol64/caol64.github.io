@@ -9,7 +9,6 @@ ShowToc: true
 TocOpen: true
 tags:
   - 推测解码
-  - Suffix Decoding
   - LLM推理
   - Agents
 categories:
